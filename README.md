@@ -11,12 +11,12 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 - Historial por capítulo con posición, porcentaje y fecha.
 - Cola para descargar y traducir los primeros 100 capítulos, con pausa y reanudación.
 - Traducción local mediante Google ML Kit y almacenamiento SQLite.
-- Búsqueda en inglés o chino mediante el navegador integrado de la fuente; importación por enlace.
+- Búsqueda en inglés o chino mediante el navegador integrado de la fuente; los resultados se presentan con títulos traducidos al inglés y el original en chino.
 - Sugerencias por temas detectados en los títulos de la biblioteca.
 
 ## Instalar
 
-Descarga el APK de la [versión 0.3.1](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.1). Es una compilación de depuración para pruebas personales.
+Descarga el APK de la [versión 0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Es una compilación de depuración para pruebas personales.
 
 El modelo de traducción necesita una descarga inicial por internet. Los capítulos y traducciones guardados quedan disponibles localmente. El sistema Android puede demorar los trabajos en segundo plano.
 
@@ -46,11 +46,12 @@ El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se
 
 ## Verificación
 
-- `assembleDebug` y `lintDebug` correctos en la versión 0.3.1; lint conserva avisos no bloqueantes.
+- `assembleDebug` y `lintDebug` correctos en la versión 0.3.3; lint conserva avisos no bloqueantes.
 - Instalación y apertura en emulador Android.
 - Biblioteca y traducciones conservadas al actualizar.
 - Menú lateral: apertura, navegación y cierre con Atrás o tocando fuera.
 - Grupo Marvel, historial con porcentaje y descarga/traducción real con pausa y reanudación.
+- En el Samsung Galaxy S24 FE, el problema con párrafos de puntuación se corrigió y la cola reanudada avanzó a 6/100 capítulos traducidos. Las pruebas de búsqueda usaron resultados controlados; aún no se ha comprobado el recorrido real tras el CAPTCHA.
 - Aún no se ha documentado una prueba completa de los 100 capítulos ni una desconexión real de red.
 
 ## Vista de la aplicación

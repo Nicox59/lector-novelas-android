@@ -9,7 +9,21 @@ public class English implements AutoCloseable {
  public English() throws Exception {try{Tasks.await(translator.downloadModelIfNeeded(new DownloadConditions.Builder().build()),180,TimeUnit.SECONDS);}catch(Exception e){translator.close();throw e;}}
  public String text(String source) throws Exception {
   StringBuilder output=new StringBuilder();
-  for(String paragraph:source.split("\\n",-1)){if(!paragraph.isBlank()){for(int start=0;start<paragraph.length();start+=900){if(Thread.currentThread().isInterrupted())throw new InterruptedException();String result=Tasks.await(translator.translate(paragraph.substring(start,Math.min(start+900,paragraph.length()))),60,TimeUnit.SECONDS);if(result.isBlank())throw new Exception("La traducción quedó vacía");output.append(result);}}output.append('\n');}
+  for(String paragraph:source.split("\\n",-1)){
+   if(!paragraph.isBlank()){
+    for(int start=0;start<paragraph.length();){
+     if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+     int end=Math.min(start+900,paragraph.length());if(end<paragraph.length()&&Character.isHighSurrogate(paragraph.charAt(end-1)))end--;
+     String chunk=paragraph.substring(start,end);start=end;
+     if(chunk.codePoints().noneMatch(Character::isLetterOrDigit)){output.append(chunk);continue;}
+     String result=Tasks.await(translator.translate(chunk),60,TimeUnit.SECONDS);
+     if(result.isBlank())result=Tasks.await(translator.translate(chunk),60,TimeUnit.SECONDS);
+     if(result.isBlank())throw new Exception("El traductor no devolvió texto; intenta retomar la descarga.");
+     output.append(result);
+    }
+   }
+   output.append('\n');
+  }
   return output.toString().trim();
  }
  public void close(){translator.close();}
