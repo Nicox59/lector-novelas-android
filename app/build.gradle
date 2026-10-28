@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'cl.niar.lector'
+ compileSdk 35
+ defaultConfig { applicationId 'cl.niar.lector'; minSdk 26; targetSdk 35; versionCode 4; versionName '0.3.1' }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+ implementation 'org.jsoup:jsoup:1.18.3'
+ implementation 'com.google.mlkit:translate:17.0.3'
+ implementation 'androidx.work:work-runtime:2.9.1'
+}

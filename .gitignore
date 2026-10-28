@@ -1,0 +1,13 @@
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+/artifacts/screenshots/busqueda.png
