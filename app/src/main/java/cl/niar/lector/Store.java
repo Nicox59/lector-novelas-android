@@ -8,10 +8,59 @@ import org.jsoup.nodes.*;
 import java.util.*;
 
 public class Store extends SQLiteOpenHelper {
- public Store(Context c){super(c,"library.db",null,4);}
- public void onCreate(SQLiteDatabase d){createExtras(d);d.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,last TEXT DEFAULT '',scroll INTEGER DEFAULT 0,title_en TEXT)"); d.execSQL("CREATE TABLE chapters(url TEXT PRIMARY KEY,book TEXT,title TEXT,ord INTEGER,original TEXT,translated TEXT,title_en TEXT)");}
- public void onUpgrade(SQLiteDatabase d,int a,int b){if(a<4)createExtras(d);if(a<2)d.execSQL("ALTER TABLE chapters ADD COLUMN title_en TEXT");if(a<3)d.execSQL("ALTER TABLE books ADD COLUMN title_en TEXT");}
- void createExtras(SQLiteDatabase d){d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '')");}
+ public Store(Context c){super(c,"library.db",null,8);}
+ public void onCreate(SQLiteDatabase d){createExtras(d);d.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,last TEXT DEFAULT '',scroll INTEGER DEFAULT 0,title_en TEXT,glossary TEXT DEFAULT '')"); d.execSQL("CREATE TABLE chapters(url TEXT PRIMARY KEY,book TEXT,title TEXT,ord INTEGER,original TEXT,translated TEXT,title_en TEXT,translation_engine TEXT,translation_model TEXT,translated_at INTEGER DEFAULT 0)");}
+ public void onUpgrade(SQLiteDatabase d,int a,int b){
+  createExtras(d);
+  if(a<2)d.execSQL("ALTER TABLE chapters ADD COLUMN title_en TEXT");
+  if(a<3)d.execSQL("ALTER TABLE books ADD COLUMN title_en TEXT");
+  if(a<5){
+   if(!hasColumn(d,"batches","target"))d.execSQL("ALTER TABLE batches ADD COLUMN target TEXT DEFAULT ''");
+   if(!hasColumn(d,"batches","target_model"))d.execSQL("ALTER TABLE batches ADD COLUMN target_model TEXT DEFAULT ''");
+   d.execSQL("ALTER TABLE books ADD COLUMN glossary TEXT DEFAULT ''");d.execSQL("ALTER TABLE chapters ADD COLUMN translation_engine TEXT");d.execSQL("ALTER TABLE chapters ADD COLUMN translation_model TEXT");d.execSQL("ALTER TABLE chapters ADD COLUMN translated_at INTEGER DEFAULT 0");d.execSQL("UPDATE chapters SET translation_engine='mlkit',translation_model='zh-en' WHERE translated IS NOT NULL");
+  }
+  if(a<7&&repairInvalidTitles(d)>0){ContentValues pause=new ContentValues();pause.put("status","Pausado");pause.put("token",UUID.randomUUID().toString());pause.put("error","Títulos recuperados. La cola queda pausada para revisar la lectura.");d.update("batches",pause,"target=?",new String[]{"gemini"});}
+  if(a<8&&!hasColumn(d,"batches","start_index"))d.execSQL("ALTER TABLE batches ADD COLUMN start_index INTEGER NOT NULL DEFAULT 0");
+ }
+ void createExtras(SQLiteDatabase d){d.execSQL("CREATE TABLE IF NOT EXISTS invalid_translation_titles(url TEXT PRIMARY KEY,title_en TEXT,restored_title TEXT,quarantined_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '',target TEXT DEFAULT '',target_model TEXT DEFAULT '',start_index INTEGER NOT NULL DEFAULT 0)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,translated TEXT,title_en TEXT,engine TEXT,model TEXT,saved_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_failures(url TEXT PRIMARY KEY,engine TEXT,model TEXT,error TEXT,updated_at INTEGER)");}
+ static int repairInvalidTitles(SQLiteDatabase db){
+  ArrayList<String[]> invalid=new ArrayList<>();
+  try(Cursor c=db.rawQuery("SELECT url,title,title_en FROM chapters WHERE title_en IS NOT NULL",null)){while(c.moveToNext())if(!TranslationTitles.valid(c.getString(1),c.getString(2)))invalid.add(new String[]{c.getString(0),c.getString(1),c.getString(2)});}
+  for(String[] item:invalid){
+   String restored=item[1];
+   try(Cursor c=db.rawQuery("SELECT title_en FROM translation_versions WHERE url=? ORDER BY id DESC",new String[]{item[0]})){while(c.moveToNext())if(TranslationTitles.valid(item[1],c.getString(0))){restored=c.getString(0);break;}}
+   ContentValues archive=new ContentValues();archive.put("url",item[0]);archive.put("title_en",item[2]);archive.put("restored_title",restored);archive.put("quarantined_at",System.currentTimeMillis());db.insertWithOnConflict("invalid_translation_titles",null,archive,SQLiteDatabase.CONFLICT_IGNORE);
+   ContentValues values=new ContentValues();values.put("title_en",restored);db.update("chapters",values,"url=?",new String[]{item[0]});
+  }
+  return invalid.size();
+ }
+ String savedTitle(String url){try(Cursor c=getReadableDatabase().rawQuery("SELECT title,title_en FROM chapters WHERE url=?",new String[]{url})){return c.moveToFirst()&&TranslationTitles.valid(c.getString(0),c.getString(1))?c.getString(1):null;}}
+ static boolean hasColumn(SQLiteDatabase db,String table,String name){try(Cursor c=db.rawQuery("PRAGMA table_info("+table+")",null)){while(c.moveToNext())if(name.equals(c.getString(1)))return true;}return false;}
+ void recordTranslationFailure(String url,String engine,String model,String error){ContentValues values=new ContentValues();values.put("url",url);values.put("engine",engine);values.put("model",model);values.put("error",error);values.put("updated_at",System.currentTimeMillis());getWritableDatabase().insertWithOnConflict("translation_failures",null,values,SQLiteDatabase.CONFLICT_REPLACE);}
+ String batchIssues(String book){
+  ArrayList<String> issues=new ArrayList<>();
+  int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT c.ord,f.error FROM (SELECT url,ord FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?) c JOIN translation_failures f ON f.url=c.url JOIN batches b ON b.book=? AND b.target=f.engine AND b.target_model=f.model ORDER BY c.ord",new String[]{book,String.valueOf(100-start),String.valueOf(start),book})){while(c.moveToNext())issues.add("Cap. "+(c.getInt(0)+1)+": "+c.getString(1));}
+  return String.join("\n",issues);
+ }
+ int[] batchProgress(String book){
+  String target="",model="";int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT target,target_model FROM batches WHERE book=?",new String[]{book})){if(c.moveToFirst()){target=c.getString(0);model=c.getString(1);}}
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*),sum(translated IS NOT NULL AND (?='' OR (translation_engine=? AND translation_model=?))) FROM (SELECT translated,translation_engine,translation_model FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?)",new String[]{target,target,model,book,String.valueOf(100-start),String.valueOf(start)})){c.moveToFirst();return new int[]{c.getInt(0),c.getInt(1)};}
+ }
+ int batchStart(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT start_index FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(0,Math.min(99,c.getInt(0))):0;}}
+ String bookTitle(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT title FROM books WHERE id=?",new String[]{id})){return c.moveToFirst()?c.getString(0):"";}}
+ String glossary(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT glossary FROM books WHERE id=?",new String[]{id})){return c.moveToFirst()&&!c.isNull(0)?c.getString(0):"";}}
+ String translationLabel(String url){try(Cursor c=getReadableDatabase().rawQuery("SELECT translation_engine,translation_model FROM chapters WHERE url=?",new String[]{url})){return c.moveToFirst()&&!c.isNull(0)?NovelTranslator.label(c.getString(0))+("gemini".equals(c.getString(0))?" · "+c.getString(1):""):"Google local · traducción anterior";}}
+ void saveTranslation(String url,NovelTranslator.Result result,String titleEn){
+  if(result.text==null||result.text.isBlank())throw new IllegalArgumentException("No se guardará una traducción vacía.");
+  SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
+   try(Cursor c=db.rawQuery("SELECT translated,title_en,translation_engine,translation_model,title FROM chapters WHERE url=?",new String[]{url})){
+    if(!c.moveToFirst())throw new IllegalArgumentException("Capítulo no encontrado");
+    if(titleEn!=null)titleEn=TranslationTitles.require(c.getString(4),titleEn);
+    if(!c.isNull(0)&&!c.getString(0).equals(result.text)){ContentValues old=new ContentValues();old.put("url",url);old.put("translated",c.getString(0));old.put("title_en",c.getString(1));old.put("engine",c.isNull(2)?"mlkit":c.getString(2));old.put("model",c.getString(3));old.put("saved_at",System.currentTimeMillis());db.insertOrThrow("translation_versions",null,old);}
+   }
+   ContentValues values=new ContentValues();values.put("translated",result.text);if(titleEn!=null)values.put("title_en",titleEn);values.put("translation_engine",result.engine);values.put("translation_model",result.model);values.put("translated_at",System.currentTimeMillis());db.update("chapters",values,"url=?",new String[]{url});db.delete("translation_failures","url=? AND engine=? AND model=?",new String[]{url,result.engine,result.model});db.setTransactionSuccessful();
+  }finally{db.endTransaction();}
+ }
  public static String bookId(String u){java.util.regex.Matcher x=java.util.regex.Pattern.compile("^https://xszj\\.org/b/(\\d+)/?$").matcher(u.trim());if(x.matches())return "x"+x.group(1);java.util.regex.Matcher m=java.util.regex.Pattern.compile("^https://(?:www\\.)?69shuba\\.com/book/(\\d+)(?:/|\\.htm)?(?:\\?.*)?$").matcher(u.trim()); if(!m.matches()) throw new IllegalArgumentException("Usa un enlace de libro de 69shuba o xszj.org."); return m.group(1);}
  public int sync(String id) throws Exception {
   if(id.startsWith("x"))return syncX(id);

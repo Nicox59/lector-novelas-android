@@ -4,21 +4,41 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 
 ## Funciones
 
-- Menú lateral oculto con Inicio, Libros, Historial y Explorar.
+- Menú lateral oculto con Inicio, Libros, Historial, Explorar y Traducción.
 - Dashboard con última lectura, avance y estado de las descargas.
 - Biblioteca con grupos; cada libro puede pertenecer a varios.
 - Títulos en inglés con el título chino original como subtítulo.
 - Historial por capítulo con posición, porcentaje y fecha.
 - Cola para descargar y traducir los primeros 100 capítulos, con pausa y reanudación.
-- Traducción local mediante Google ML Kit y almacenamiento SQLite.
+- Traducción de capítulos con Gemini, contexto y glosario por libro; Google ML Kit como respaldo local.
+- Prueba experimental del servicio de traducción del sistema (Samsung/Galaxy AI cuando el dispositivo lo permita).
+- Mejora de los primeros 100 capítulos conservando el chino, el progreso y las versiones anteriores.
 - Búsqueda en inglés o chino mediante el navegador integrado de la fuente; los resultados se presentan con títulos traducidos al inglés y el original en chino.
 - Sugerencias por temas detectados en los títulos de la biblioteca.
 
 ## Instalar
 
-Descarga el APK de la [versión 0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Es una compilación de depuración para pruebas personales.
+La última versión publicada es [0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Los cambios 0.4.3 se compilan desde este repositorio; todavía no se han publicado como release.
 
 El modelo de traducción necesita una descarga inicial por internet. Los capítulos y traducciones guardados quedan disponibles localmente. El sistema Android puede demorar los trabajos en segundo plano.
+
+## Configurar la traducción
+
+1. Abre el menú **Traducción** y guarda tu clave de Google AI Studio directamente en el dispositivo. La clave se cifra con Android Keystore, no se incluye en el APK ni en las copias de seguridad y no se muestra de nuevo en la interfaz.
+2. Selecciona un modelo al que tu proyecto tenga acceso. El valor inicial es `gemini-3.5-flash-lite`; el modelo y su cuota dependen de tu cuenta de Google.
+3. Usa **Probar Gemini con un fragmento** antes de traducir un lote.
+4. En el catálogo del libro, configura **Glosario del libro**. Los títulos del catálogo y la búsqueda siguen utilizando traducción local para evitar solicitudes de nube en segundo plano.
+5. En un capítulo, **Traducir de nuevo** conserva la versión anterior; puede consultarse y restaurarse desde **Versiones anteriores**. En Inicio, **Mejorar los primeros 100** permite elegir desde qué capítulo empezar, hasta el 100, y procesa los que aún no tienen la traducción del proveedor y modelo elegidos. El valor inicial es el último capítulo leído. **Preparar / retomar** conserva el tramo seleccionado.
+
+Los títulos existentes se conservan al mejorar el cuerpo del capítulo. La traducción de títulos del catálogo usa ML Kit, sin solicitarlos a Gemini. Los títulos deben ocupar una sola línea y respetar un límite de longitud; la escritura rechaza una respuesta que parezca un capítulo y el lector vuelve al título chino si encuentra un encabezado inválido.
+
+La actualización 0.4.2 repara títulos generados incorrectamente en versiones anteriores. Recupera un título válido del historial o usa el chino original, archiva el campo defectuoso en `invalid_translation_titles` y pausa los lotes Gemini afectados. Esta reparación no cambia los originales, los cuerpos traducidos ni el historial de lectura.
+
+En modo automático, Gemini se usa con conexión validada y clave configurada. Sin conexión, se intenta la traducción del sistema y, si falla, ML Kit; este último necesita su modelo descargado previamente. Un fallo del sistema se recuerda durante 24 horas para evitar repetir la espera en cada capítulo; **Comprobar Galaxy AI** siempre permite una nueva prueba. Las traducciones locales quedan identificadas para poder mejorarlas después.
+
+Una respuesta incompleta o bloqueada de Gemini conserva el texto anterior, registra el capítulo y el motivo (por ejemplo, `RECITATION`) como pendientes de mejora, y permite continuar con los siguientes capítulos. El lote termina como **Finalizado con pendientes** si quedan capítulos sin mejorar. Los problemas de conexión, HTTP 429 temporales y errores del servidor se reintentan con espera exponencial, hasta cuatro reintentos. Los errores de clave o cuota diaria confirmada detienen la cola. **Preparar / retomar** conserva el proveedor y modelo del lote; **Mejorar los primeros 100** usa los elegidos actualmente. Ambos evitan repetir los capítulos ya completados con ese proveedor y modelo.
+
+Galaxy AI es experimental: en el Galaxy S24 FE probado, la API pública de Android devolvió cero capacidades y un error sin texto para solicitudes chino–inglés. La presencia de un paquete de idioma no garantiza acceso desde otras aplicaciones. El botón **Comprobar Galaxy AI** permite volver a probarlo tras actualizaciones del dispositivo.
 
 ## Compilar
 
@@ -34,6 +54,15 @@ Requisitos: JDK 17 o posterior compatible con Gradle, Android SDK Platform 35 y 
 
 El APK se genera en `app/build/outputs/apk/debug/app-debug.apk`.
 
+Para una instalación de prueba separada, que no requiere reemplazar la app instalada:
+
+```powershell
+.\gradlew.bat assemblePreview lintPreview
+.\gradlew.bat -PtestBuildType=preview assemblePreviewAndroidTest
+```
+
+El APK queda en `app/build/outputs/apk/preview/app-preview.apk`, con paquete `cl.niar.lector.prueba` y nombre **Lector de novelas (prueba)**. No se distribuye la biblioteca del teléfono dentro del APK.
+
 ## Fuentes y límites actuales
 
 La integración de 69shuba devolvió HTTP 403 en el entorno probado. xszj.org se admite como fuente alternativa explícita; las ediciones y la numeración pueden diferir. Los capítulos paginados de esa fuente se reúnen antes de guardarse.
@@ -45,6 +74,21 @@ La traducción es automática y su calidad varía, especialmente en nombres prop
 El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se publican credenciales, rutas de SDK, bases de datos ni claves de firma locales.
 
 ## Verificación
+
+Validación 0.4.2 en el teléfono:
+
+- En 0.4.3 se verificó la selección 34–100, el cómputo de 67 capítulos y la conservación de los títulos, originales y capítulos anteriores al tramo. La cola real pasó del 47 al 49 con Gemini; las 14 pruebas instrumentadas y `lintPreview` pasaron.
+
+- `assemblePreview` y `lintPreview` correctos; persisten advertencias no bloqueantes.
+- Trece pruebas instrumentadas: rechazo de respuestas truncadas/bloqueadas con su motivo, exclusión de texto de razonamiento, división sin pérdida de caracteres, migraciones desde esquemas 1, 4, 5 y 6, conservación de originales/progreso/versiones, pendientes por capítulo, límites temporales frente a cuota diaria, cifrado de la clave y recuperación de títulos que contenían capítulos inventados.
+- La copia de una biblioteca real se migró de esquema 4 a 5 conservando sus 100 originales, 100 traducciones y todo el historial. Se verificó la integridad SQLite.
+- Samsung se probó desde una app Android y mediante la API pública; no se obtuvo traducción utilizable. Esto no prueba que todas las funciones de Galaxy AI estén inaccesibles.
+- La prueba real de Gemini confirmó ocho capítulos guardados y un rechazo `RECITATION` al traducir el capítulo 9. Las nueve pruebas de `TranslationFlowTest` no consumen cuota. El diagnóstico `TranslationLiveCheck` solo hace llamadas reales si se crea explícitamente el archivo `cache/allow-live-translation-check` en el dispositivo; lo consume antes de llamar y registra únicamente metadatos, sin credenciales ni texto de capítulos.
+- La actualización 0.4.1 se instaló conservando la clave y se retomó el lote desde la interfaz: avanzó más allá del capítulo 9, guardó nuevas traducciones y registró los rechazos por capítulo sin interrumpir los siguientes. Se comprobaron por igualdad los originales, el historial, la posición de lectura y las ocho traducciones ya terminadas. El lote completo sigue sin verificarse.
+- En la pantalla actualizada, Galaxy devolvió error de traducción del sistema (estado 1) y la prueba de Google local terminó correctamente. No se desconectó la red del teléfono para esta prueba.
+- La recuperación se probó primero sobre una copia de la base afectada: corrigió los encabezados conservando exactamente los originales, cuerpos, versiones e historial de esa copia. La actualización instalada recuperó 39 títulos y los cotejó con el respaldo anterior al lote. La prueba opcional `TranslationTitleRecoveryTest.testIncidentFixtureRecoversTitlesOnly` usa exclusivamente `cache/title-recovery-fixture.db`, si existe, y elimina esa copia al terminar; no abre la biblioteca activa ni consume cuota.
+
+Validación histórica 0.3.3:
 
 - `assembleDebug` y `lintDebug` correctos en la versión 0.3.3; lint conserva avisos no bloqueantes.
 - Instalación y apertura en emulador Android.
