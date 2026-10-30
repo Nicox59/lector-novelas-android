@@ -85,7 +85,7 @@ public class TranslationFlowTest extends AndroidTestCase {
   try(MemoryStore store=new MemoryStore(getContext())){
    SQLiteDatabase db=store.db;store.onCreate(db);db.execSQL("INSERT INTO books(id,title,last,scroll) VALUES('b','Book','u33',123)");
    for(int i=0;i<110;i++){android.content.ContentValues v=new android.content.ContentValues();v.put("url","u"+i);v.put("book","b");v.put("ord",i);v.put("title","Chapter "+(i+1));v.put("title_en","Offline title "+(i+1));v.put("original","original");v.put("translated","old");v.put("translation_engine",i==33?"gemini":"mlkit");v.put("translation_model",i==33?"model":"zh-en");db.insertOrThrow("chapters",null,v);}
-   db.execSQL("INSERT INTO batches(book,target,target_model,start_index) VALUES('b','gemini','model',33)");
+   db.execSQL("INSERT INTO batches(book,target,target_model,start_index,chapter_count) VALUES('b','gemini','model',33,67)");
    assertEquals(67,store.batchProgress("b")[0]);assertEquals(1,store.batchProgress("b")[1]);
    store.recordTranslationFailure("u8","gemini","model","earlier");store.recordTranslationFailure("u34","gemini","model","current");store.recordTranslationFailure("u100","gemini","model","later");
    assertFalse(store.batchIssues("b").contains("earlier"));assertTrue(store.batchIssues("b").contains("current"));assertFalse(store.batchIssues("b").contains("later"));

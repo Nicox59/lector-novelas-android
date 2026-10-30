@@ -3,7 +3,7 @@ android {
  namespace 'cl.niar.lector'
  compileSdk 35
  buildToolsVersion '35.0.0'
- defaultConfig { applicationId 'cl.niar.lector'; minSdk 26; targetSdk 35; versionCode 10; versionName '0.4.3'; testInstrumentationRunner 'android.test.InstrumentationTestRunner'; resValue 'string', 'app_name', 'Lector de novelas' }
+ defaultConfig { applicationId 'cl.niar.lector'; minSdk 26; targetSdk 35; versionCode 11; versionName '0.4.4'; testInstrumentationRunner 'android.test.InstrumentationTestRunner'; resValue 'string', 'app_name', 'Lector de novelas' }
  buildTypes {
   preview { initWith debug; applicationIdSuffix '.prueba'; versionNameSuffix '-prueba'; resValue 'string', 'app_name', 'Lector de novelas (prueba)' }
  }

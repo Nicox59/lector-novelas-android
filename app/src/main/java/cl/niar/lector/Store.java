@@ -8,7 +8,7 @@ import org.jsoup.nodes.*;
 import java.util.*;
 
 public class Store extends SQLiteOpenHelper {
- public Store(Context c){super(c,"library.db",null,8);}
+ public Store(Context c){super(c,"library.db",null,9);}
  public void onCreate(SQLiteDatabase d){createExtras(d);d.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,last TEXT DEFAULT '',scroll INTEGER DEFAULT 0,title_en TEXT,glossary TEXT DEFAULT '')"); d.execSQL("CREATE TABLE chapters(url TEXT PRIMARY KEY,book TEXT,title TEXT,ord INTEGER,original TEXT,translated TEXT,title_en TEXT,translation_engine TEXT,translation_model TEXT,translated_at INTEGER DEFAULT 0)");}
  public void onUpgrade(SQLiteDatabase d,int a,int b){
   createExtras(d);
@@ -21,8 +21,12 @@ public class Store extends SQLiteOpenHelper {
   }
   if(a<7&&repairInvalidTitles(d)>0){ContentValues pause=new ContentValues();pause.put("status","Pausado");pause.put("token",UUID.randomUUID().toString());pause.put("error","Títulos recuperados. La cola queda pausada para revisar la lectura.");d.update("batches",pause,"target=?",new String[]{"gemini"});}
   if(a<8&&!hasColumn(d,"batches","start_index"))d.execSQL("ALTER TABLE batches ADD COLUMN start_index INTEGER NOT NULL DEFAULT 0");
+  if(a<9&&!hasColumn(d,"batches","chapter_count")){
+   d.execSQL("ALTER TABLE batches ADD COLUMN chapter_count INTEGER NOT NULL DEFAULT 100");
+   d.execSQL("UPDATE batches SET chapter_count=MAX(1,100-start_index)");
+  }
  }
- void createExtras(SQLiteDatabase d){d.execSQL("CREATE TABLE IF NOT EXISTS invalid_translation_titles(url TEXT PRIMARY KEY,title_en TEXT,restored_title TEXT,quarantined_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '',target TEXT DEFAULT '',target_model TEXT DEFAULT '',start_index INTEGER NOT NULL DEFAULT 0)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,translated TEXT,title_en TEXT,engine TEXT,model TEXT,saved_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_failures(url TEXT PRIMARY KEY,engine TEXT,model TEXT,error TEXT,updated_at INTEGER)");}
+ void createExtras(SQLiteDatabase d){d.execSQL("CREATE TABLE IF NOT EXISTS invalid_translation_titles(url TEXT PRIMARY KEY,title_en TEXT,restored_title TEXT,quarantined_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '',target TEXT DEFAULT '',target_model TEXT DEFAULT '',start_index INTEGER NOT NULL DEFAULT 0,chapter_count INTEGER NOT NULL DEFAULT 100)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,translated TEXT,title_en TEXT,engine TEXT,model TEXT,saved_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_failures(url TEXT PRIMARY KEY,engine TEXT,model TEXT,error TEXT,updated_at INTEGER)");}
  static int repairInvalidTitles(SQLiteDatabase db){
   ArrayList<String[]> invalid=new ArrayList<>();
   try(Cursor c=db.rawQuery("SELECT url,title,title_en FROM chapters WHERE title_en IS NOT NULL",null)){while(c.moveToNext())if(!TranslationTitles.valid(c.getString(1),c.getString(2)))invalid.add(new String[]{c.getString(0),c.getString(1),c.getString(2)});}
@@ -39,14 +43,22 @@ public class Store extends SQLiteOpenHelper {
  void recordTranslationFailure(String url,String engine,String model,String error){ContentValues values=new ContentValues();values.put("url",url);values.put("engine",engine);values.put("model",model);values.put("error",error);values.put("updated_at",System.currentTimeMillis());getWritableDatabase().insertWithOnConflict("translation_failures",null,values,SQLiteDatabase.CONFLICT_REPLACE);}
  String batchIssues(String book){
   ArrayList<String> issues=new ArrayList<>();
-  int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT c.ord,f.error FROM (SELECT url,ord FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?) c JOIN translation_failures f ON f.url=c.url JOIN batches b ON b.book=? AND b.target=f.engine AND b.target_model=f.model ORDER BY c.ord",new String[]{book,String.valueOf(100-start),String.valueOf(start),book})){while(c.moveToNext())issues.add("Cap. "+(c.getInt(0)+1)+": "+c.getString(1));}
+  int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT c.ord,f.error FROM (SELECT url,ord FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?) c JOIN translation_failures f ON f.url=c.url JOIN batches b ON b.book=? AND b.target=f.engine AND b.target_model=f.model ORDER BY c.ord",new String[]{book,String.valueOf(batchCount(book)),String.valueOf(start),book})){while(c.moveToNext())issues.add("Cap. "+(c.getInt(0)+1)+": "+c.getString(1));}
   return String.join("\n",issues);
  }
  int[] batchProgress(String book){
   String target="",model="";int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT target,target_model FROM batches WHERE book=?",new String[]{book})){if(c.moveToFirst()){target=c.getString(0);model=c.getString(1);}}
-  try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*),sum(translated IS NOT NULL AND (?='' OR (translation_engine=? AND translation_model=?))) FROM (SELECT translated,translation_engine,translation_model FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?)",new String[]{target,target,model,book,String.valueOf(100-start),String.valueOf(start)})){c.moveToFirst();return new int[]{c.getInt(0),c.getInt(1)};}
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*),sum(translated IS NOT NULL AND (?='' OR (translation_engine=? AND translation_model=?))) FROM (SELECT translated,translation_engine,translation_model FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?)",new String[]{target,target,model,book,String.valueOf(batchCount(book)),String.valueOf(start)})){c.moveToFirst();return new int[]{c.getInt(0),c.getInt(1)};}
  }
- int batchStart(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT start_index FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(0,Math.min(99,c.getInt(0))):0;}}
+ int batchStart(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT start_index FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(0,c.getInt(0)):0;}}
+ int chapterCount(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*) FROM chapters WHERE book=?",new String[]{book})){c.moveToFirst();return c.getInt(0);}}
+ boolean hasBatch(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT 1 FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst();}}
+ int batchCount(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT chapter_count FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(1,c.getInt(0)):Math.min(100,chapterCount(book));}}
+ void validateBatchRange(String book,int start,int count){
+  int total=chapterCount(book);
+  if(start<0||start>=total)throw new IllegalArgumentException("Elige un capítulo inicial entre 1 y "+total+".");
+  if(count<1||count>total-start)throw new IllegalArgumentException("Indica una cantidad entre 1 y "+(total-start)+" capítulos.");
+ }
  String bookTitle(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT title FROM books WHERE id=?",new String[]{id})){return c.moveToFirst()?c.getString(0):"";}}
  String glossary(String id){try(Cursor c=getReadableDatabase().rawQuery("SELECT glossary FROM books WHERE id=?",new String[]{id})){return c.moveToFirst()&&!c.isNull(0)?c.getString(0):"";}}
  String translationLabel(String url){try(Cursor c=getReadableDatabase().rawQuery("SELECT translation_engine,translation_model FROM chapters WHERE url=?",new String[]{url})){return c.moveToFirst()&&!c.isNull(0)?NovelTranslator.label(c.getString(0))+("gemini".equals(c.getString(0))?" · "+c.getString(1):""):"Google local · traducción anterior";}}

@@ -13,20 +13,30 @@ public class OfflineWorker extends Worker {
   startFrom(context,store,book,improve,0);
  }
  static Operation startFrom(Context context,Store store,String book,boolean improve,int start){
-  if(start<0||start>=100)throw new IllegalArgumentException("Elige un capítulo entre 1 y 100.");
+  return startRange(context,store,book,improve,start,Math.min(100,store.chapterCount(book))-start);
+ }
+ static Operation startRange(Context context,Store store,String book,boolean improve,int start,int count){
+  store.validateBatchRange(book,start,count);
   TranslationPrefs prefs=new TranslationPrefs(context);String target=improve?NovelTranslator.preferred(context):"",model="gemini".equals(target)?prefs.model():"galaxy".equals(target)?"android-system":"";
   if(improve&&"mlkit".equals(target))throw new IllegalStateException("Configura Gemini o elige Galaxy AI en Traducción antes de mejorar el lote.");
-  return enqueue(context,store,book,target,model,start);
+  return enqueue(context,store,book,target,model,start,count);
  }
  static void resume(Context context,Store store,String book){
   String target="",model="";try(Cursor c=store.getReadableDatabase().rawQuery("SELECT target,target_model FROM batches WHERE book=?",new String[]{book})){if(c.moveToFirst()){target=c.getString(0);model=c.getString(1);}}
-  enqueue(context,store,book,target==null?"":target,model==null?"":model,store.batchStart(book));
+  enqueue(context,store,book,target==null?"":target,model==null?"":model,store.batchStart(book),store.batchCount(book));
  }
- private static Operation enqueue(Context context,Store store,String book,String target,String model,int start){
+ private static Operation enqueue(Context context,Store store,String book,String target,String model,int start,int count){
+  store.validateBatchRange(book,start,count);
   if("gemini".equals(target)&&!new TranslationPrefs(context).hasKey())throw new IllegalStateException("Guarda tu clave de Gemini en Traducción.");
-  String token=UUID.randomUUID().toString();ContentValues v=new ContentValues();v.put("book",book);v.put("token",token);v.put("status","En cola");v.put("error","");v.put("target",target);v.put("target_model",model);v.put("start_index",start);store.getWritableDatabase().insertWithOnConflict("batches",null,v,android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
+  String token=UUID.randomUUID().toString();List<OneTimeWorkRequest> jobs=chapterJobs(store,book,target,model,token,start,count);
+  ContentValues v=new ContentValues();v.put("book",book);v.put("token",token);v.put("status","En cola");v.put("error","");v.put("target",target);v.put("target_model",model);v.put("start_index",start);v.put("chapter_count",count);store.getWritableDatabase().insertWithOnConflict("batches",null,v,android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
+  WorkContinuation chain=WorkManager.getInstance(context).beginUniqueWork(name(book),ExistingWorkPolicy.REPLACE,jobs.get(0));
+  for(int i=1;i<jobs.size();i++)chain=chain.then(jobs.get(i));return chain.enqueue();
+ }
+ static List<OneTimeWorkRequest> chapterJobs(Store store,String book,String target,String model,String token,int start,int count){
+  store.validateBatchRange(book,start,count);
   List<OneTimeWorkRequest> jobs=new ArrayList<>();
-  try(Cursor c=store.getReadableDatabase().rawQuery("SELECT url,original FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?",new String[]{book,String.valueOf(100-start),String.valueOf(start)})){
+  try(Cursor c=store.getReadableDatabase().rawQuery("SELECT url,original FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?",new String[]{book,String.valueOf(count),String.valueOf(start)})){
    while(c.moveToNext()){
     boolean needsNetwork=c.isNull(1)||"gemini".equals(target);
     jobs.add(new OneTimeWorkRequest.Builder(OfflineWorker.class)
@@ -36,8 +46,7 @@ public class OfflineWorker extends Worker {
    }
   }
   if(jobs.isEmpty())throw new IllegalStateException("No hay capítulos en el tramo seleccionado.");
-  WorkContinuation chain=WorkManager.getInstance(context).beginUniqueWork(name(book),ExistingWorkPolicy.REPLACE,jobs.get(0));
-  for(int i=1;i<jobs.size();i++)chain=chain.then(jobs.get(i));return chain.enqueue();
+  return jobs;
  }
  public Result doWork(){
   String book=getInputData().getString("book"),url=getInputData().getString("url"),token=getInputData().getString("token"),target=getInputData().getString("target"),model=getInputData().getString("model");

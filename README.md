@@ -9,16 +9,16 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 - Biblioteca con grupos; cada libro puede pertenecer a varios.
 - Títulos en inglés con el título chino original como subtítulo.
 - Historial por capítulo con posición, porcentaje y fecha.
-- Cola para descargar y traducir los primeros 100 capítulos, con pausa y reanudación.
+- Cola para descargar y traducir una cantidad elegida de capítulos, con capítulo inicial, pausa y reanudación.
 - Traducción de capítulos con Gemini, contexto y glosario por libro; Google ML Kit como respaldo local.
 - Prueba experimental del servicio de traducción del sistema (Samsung/Galaxy AI cuando el dispositivo lo permita).
-- Mejora de los primeros 100 capítulos conservando el chino, el progreso y las versiones anteriores.
+- Mejora de un tramo elegido de capítulos conservando el chino, el progreso y las versiones anteriores.
 - Búsqueda en inglés o chino mediante el navegador integrado de la fuente; los resultados se presentan con títulos traducidos al inglés y el original en chino.
 - Sugerencias por temas detectados en los títulos de la biblioteca.
 
 ## Instalar
 
-La última versión publicada es [0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Los cambios 0.4.3 se compilan desde este repositorio; todavía no se han publicado como release.
+La última versión publicada es [0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Los cambios 0.4.4 se compilan desde este repositorio; todavía no se han publicado como release.
 
 El modelo de traducción necesita una descarga inicial por internet. Los capítulos y traducciones guardados quedan disponibles localmente. El sistema Android puede demorar los trabajos en segundo plano.
 
@@ -28,7 +28,7 @@ El modelo de traducción necesita una descarga inicial por internet. Los capítu
 2. Selecciona un modelo al que tu proyecto tenga acceso. El valor inicial es `gemini-3.5-flash-lite`; el modelo y su cuota dependen de tu cuenta de Google.
 3. Usa **Probar Gemini con un fragmento** antes de traducir un lote.
 4. En el catálogo del libro, configura **Glosario del libro**. Los títulos del catálogo y la búsqueda siguen utilizando traducción local para evitar solicitudes de nube en segundo plano.
-5. En un capítulo, **Traducir de nuevo** conserva la versión anterior; puede consultarse y restaurarse desde **Versiones anteriores**. En Inicio, **Mejorar los primeros 100** permite elegir desde qué capítulo empezar, hasta el 100, y procesa los que aún no tienen la traducción del proveedor y modelo elegidos. El valor inicial es el último capítulo leído. **Preparar / retomar** conserva el tramo seleccionado.
+5. En un capítulo, **Traducir de nuevo** conserva la versión anterior; puede consultarse y restaurarse desde **Versiones anteriores**. En Inicio, **Descargar y elegir cantidad** permite indicar el capítulo inicial y cuántos capítulos preparar, hasta el total disponible del libro. **Mejorar traducciones** permite elegir el mismo tipo de tramo y procesa los que aún no tienen la traducción del proveedor y modelo elegidos; propone comenzar en el último capítulo leído. **Retomar** conserva el tramo seleccionado, su cantidad y el proveedor/modelo. Los lotes anteriores mantienen su tramo original hasta el capítulo 100 al actualizar.
 
 Los títulos existentes se conservan al mejorar el cuerpo del capítulo. La traducción de títulos del catálogo usa ML Kit, sin solicitarlos a Gemini. Los títulos deben ocupar una sola línea y respetar un límite de longitud; la escritura rechaza una respuesta que parezca un capítulo y el lector vuelve al título chino si encuentra un encabezado inválido.
 
@@ -36,7 +36,7 @@ La actualización 0.4.2 repara títulos generados incorrectamente en versiones a
 
 En modo automático, Gemini se usa con conexión validada y clave configurada. Sin conexión, se intenta la traducción del sistema y, si falla, ML Kit; este último necesita su modelo descargado previamente. Un fallo del sistema se recuerda durante 24 horas para evitar repetir la espera en cada capítulo; **Comprobar Galaxy AI** siempre permite una nueva prueba. Las traducciones locales quedan identificadas para poder mejorarlas después.
 
-Una respuesta incompleta o bloqueada de Gemini conserva el texto anterior, registra el capítulo y el motivo (por ejemplo, `RECITATION`) como pendientes de mejora, y permite continuar con los siguientes capítulos. El lote termina como **Finalizado con pendientes** si quedan capítulos sin mejorar. Los problemas de conexión, HTTP 429 temporales y errores del servidor se reintentan con espera exponencial, hasta cuatro reintentos. Los errores de clave o cuota diaria confirmada detienen la cola. **Preparar / retomar** conserva el proveedor y modelo del lote; **Mejorar los primeros 100** usa los elegidos actualmente. Ambos evitan repetir los capítulos ya completados con ese proveedor y modelo.
+Una respuesta incompleta o bloqueada de Gemini conserva el texto anterior, registra el capítulo y el motivo (por ejemplo, `RECITATION`) como pendientes de mejora, y permite continuar con los siguientes capítulos. El lote termina como **Finalizado con pendientes** si quedan capítulos sin mejorar. Los problemas de conexión, HTTP 429 temporales y errores del servidor se reintentan con espera exponencial, hasta cuatro reintentos. Los errores de clave o cuota diaria confirmada detienen la cola. **Retomar** conserva el proveedor y modelo del lote; **Mejorar traducciones** usa los elegidos actualmente. Ambos evitan repetir los capítulos ya completados con ese proveedor y modelo.
 
 Galaxy AI es experimental: en el Galaxy S24 FE probado, la API pública de Android devolvió cero capacidades y un error sin texto para solicitudes chino–inglés. La presencia de un paquete de idioma no garantiza acceso desde otras aplicaciones. El botón **Comprobar Galaxy AI** permite volver a probarlo tras actualizaciones del dispositivo.
 
@@ -63,6 +63,16 @@ Para una instalación de prueba separada, que no requiere reemplazar la app inst
 
 El APK queda en `app/build/outputs/apk/preview/app-preview.apk`, con paquete `cl.niar.lector.prueba` y nombre **Lector de novelas (prueba)**. No se distribuye la biblioteca del teléfono dentro del APK.
 
+Para actualizar esa app desde el PC de casa con el que se instaló, conserva su clave de firma de Android y ejecuta en el repositorio:
+
+```powershell
+git pull --ff-only
+.\gradlew.bat assemblePreview lintPreview
+adb install --no-streaming -r app/build/outputs/apk/preview/app-preview.apk
+```
+
+La firma y el paquete deben coincidir con los de la app instalada para actualizarla conservando la biblioteca y la configuración. `git pull --ff-only` se detiene si hace falta integrar commits locales; Git también protege los cambios locales que la actualización sobrescribiría.
+
 ## Fuentes y límites actuales
 
 La integración de 69shuba devolvió HTTP 403 en el entorno probado. xszj.org se admite como fuente alternativa explícita; las ediciones y la numeración pueden diferir. Los capítulos paginados de esa fuente se reúnen antes de guardarse.
@@ -74,6 +84,12 @@ La traducción es automática y su calidad varía, especialmente en nombres prop
 El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se publican credenciales, rutas de SDK, bases de datos ni claves de firma locales.
 
 ## Verificación
+
+Validación 0.4.4 en emulador Android:
+
+- `assembleDebug`, `assemblePreview`, `assemblePreviewAndroidTest` y `lintPreview` correctos.
+- Dieciocho pruebas instrumentadas correctas: incluyen una cola de 150 capítulos desde el 121, el libro completo de 387, límites inválidos, conservación del tramo al reanudar y migración desde esquema 8 sin perder los lotes existentes.
+- La interfaz se probó con un libro de datos controlados: rechazó 999 capítulos desde el 121, aceptó 150 y mostró el tramo 121–270. Esta prueba reutiliza traducciones de prueba guardadas; no consume cuota de Gemini ni demuestra la descarga y traducción completa de un lote real.
 
 Validación 0.4.2 en el teléfono:
 
