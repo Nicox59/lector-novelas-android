@@ -4,7 +4,7 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 
 ## Funciones
 
-- Menú lateral oculto con Inicio, Libros, Historial, Explorar y Traducción.
+- Menú lateral oculto con Inicio, Libros, Descargas, Historial, Explorar y Traducción.
 - Dashboard con última lectura, avance y estado de las descargas.
 - Biblioteca con grupos; cada libro puede pertenecer a varios.
 - Títulos en inglés con el título chino original como subtítulo.
@@ -14,6 +14,7 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 - Prueba experimental del servicio de traducción del sistema (Samsung/Galaxy AI cuando el dispositivo lo permita).
 - Mejora de un tramo elegido de capítulos conservando el chino, el progreso y las versiones anteriores.
 - Búsqueda en inglés o chino mediante el navegador integrado de la fuente; los resultados se presentan con títulos traducidos al inglés y el original en chino.
+- Al tocar un resultado de xszj.org, una ficha muestra autor, descripción, estado, fecha de actualización, último capítulo y cantidad de capítulos disponibles. El libro se añade a la biblioteca solo al pulsar el botón correspondiente.
 - Sugerencias por temas detectados en los títulos de la biblioteca.
 
 ## Instalar
@@ -28,7 +29,7 @@ El modelo de traducción necesita una descarga inicial por internet. Los capítu
 2. Selecciona un modelo al que tu proyecto tenga acceso. El valor inicial es `gemini-3.5-flash-lite`; el modelo y su cuota dependen de tu cuenta de Google.
 3. Usa **Probar Gemini con un fragmento** antes de traducir un lote.
 4. En el catálogo del libro, configura **Glosario del libro**. Los títulos del catálogo y la búsqueda siguen utilizando traducción local para evitar solicitudes de nube en segundo plano.
-5. En un capítulo, **Traducir de nuevo** conserva la versión anterior; puede consultarse y restaurarse desde **Versiones anteriores**. En Inicio, **Descargar y elegir cantidad** permite indicar el capítulo inicial y cuántos capítulos preparar, hasta el total disponible del libro. **Mejorar traducciones** permite elegir el mismo tipo de tramo y procesa los que aún no tienen la traducción del proveedor y modelo elegidos; propone comenzar en el último capítulo leído. **Retomar** conserva el tramo seleccionado, su cantidad y el proveedor/modelo. Los lotes anteriores mantienen su tramo original hasta el capítulo 100 al actualizar.
+5. En un capítulo, **Traducir de nuevo** conserva la versión anterior; puede consultarse y restaurarse desde **Versiones anteriores**. En Descargas, **Descargar más capítulos** comienza después del último capítulo con traducción guardada y permite elegir cuántos capítulos adicionales preparar. Si hay capítulos anteriores sin traducción, la aplicación lo indica y no los incluye automáticamente. **Mejorar traducciones** permite elegir el mismo tipo de tramo y procesa los que aún no tienen la traducción del proveedor y modelo elegidos; propone comenzar en el último capítulo leído. **Retomar** conserva el tramo seleccionado, su cantidad y el proveedor/modelo. Los lotes anteriores mantienen su tramo original hasta el capítulo 100 al actualizar.
 
 Los títulos existentes se conservan al mejorar el cuerpo del capítulo. La traducción de títulos del catálogo usa ML Kit, sin solicitarlos a Gemini. Los títulos deben ocupar una sola línea y respetar un límite de longitud; la escritura rechaza una respuesta que parezca un capítulo y el lector vuelve al título chino si encuentra un encabezado inválido.
 
@@ -79,6 +80,8 @@ La integración de 69shuba devolvió HTTP 403 en el entorno probado. xszj.org se
 
 La búsqueda puede pedir CAPTCHA, que completa el usuario. No se ha verificado el recorrido completo de búsqueda después de esa verificación. Las recomendaciones son búsquedas por coincidencias temáticas en títulos, no un modelo personalizado.
 
+La ficha usa la información publicada por xszj.org y cuenta los enlaces únicos del catálogo, hasta 50 páginas. Si no se puede consultar completo muestra un mínimo o indica que no está disponible. Se distingue el estado declarado por la fuente de un posible final indicado en el título del último capítulo. La descripción y el último título se traducen al inglés con ML Kit y puede consultarse la descripción original; una traducción automática puede contener errores.
+
 La traducción es automática y su calidad varía, especialmente en nombres propios. La cola conserva cada capítulo terminado y puede retomarse tras un error. La consulta diaria actualiza el catálogo; no descarga automáticamente capítulos nuevos posteriores al lote solicitado ni envía avisos.
 
 El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se publican credenciales, rutas de SDK, bases de datos ni claves de firma locales.
@@ -92,6 +95,8 @@ Validación 0.4.4 en emulador Android:
 - La interfaz se probó con un libro de datos controlados: rechazó 999 capítulos desde el 121, aceptó 150 y mostró el tramo 121–270. Esta prueba reutiliza traducciones de prueba guardadas; no consume cuota de Gemini ni demuestra la descarga y traducción completa de un lote real.
 
 Validación 0.4.2 en el teléfono:
+
+- En 0.4.4, la ficha se probó en el teléfono con un resultado controlado y una novela real de xszj.org: navegación de ida y vuelta, descripción traducida, 387 capítulos, estado y fecha de la fuente; la biblioteca y el historial se compararon con una copia y no cambiaron. La búsqueda real tras completar CAPTCHA continúa pendiente de comprobación.
 
 - En 0.4.3 se verificó la selección 34–100, el cómputo de 67 capítulos y la conservación de los títulos, originales y capítulos anteriores al tramo. La cola real pasó del 47 al 49 con Gemini; las 14 pruebas instrumentadas y `lintPreview` pasaron.
 

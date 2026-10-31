@@ -20,6 +20,17 @@ public class OfflineRangeTest extends AndroidTestCase {
   store.db.execSQL("INSERT INTO books(id,title,last,scroll) VALUES('b','Book','u150',123)");
   for(int i=0;i<count;i++)store.db.execSQL("INSERT INTO chapters(url,book,title,ord,original,translated,translation_engine,translation_model) VALUES(?,'b',?,?,'original','saved','mlkit','zh-en')",new Object[]{"u"+i,"Chapter "+(i+1),i});
  }
+ public void testNextDownloadFollowsLastSavedEvenWithGaps(){
+  try(MemoryStore store=new MemoryStore(getContext())){
+   chapters(store,6);store.db.execSQL("UPDATE chapters SET translated=NULL");
+   assertEquals(0,store.nextDownloadIndex("b"));
+   store.db.execSQL("UPDATE chapters SET translated='saved' WHERE url IN ('u0','u2')");
+   assertEquals(3,store.nextDownloadIndex("b"));assertEquals(1,store.missingBeforeDownloadIndex("b",3));
+   store.db.execSQL("UPDATE chapters SET translated='saved' WHERE url='u5'");
+   assertEquals(6,store.nextDownloadIndex("b"));assertEquals(3,store.missingBeforeDownloadIndex("b",6));
+   assertEquals(0,store.nextDownloadIndex("other"));
+  }
+ }
  public void testQueueContainsExactlyChosenChaptersBeyond100(){
   try(MemoryStore store=new MemoryStore(getContext())){
    chapters(store,387);

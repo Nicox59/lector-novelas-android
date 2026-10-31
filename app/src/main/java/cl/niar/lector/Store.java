@@ -52,6 +52,15 @@ public class Store extends SQLiteOpenHelper {
  }
  int batchStart(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT start_index FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(0,c.getInt(0)):0;}}
  int chapterCount(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*) FROM chapters WHERE book=?",new String[]{book})){c.moveToFirst();return c.getInt(0);}}
+ // Position after the last chapter with an offline English translation, in catalog order.
+ int nextDownloadIndex(String book){
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT translated FROM chapters WHERE book=? ORDER BY ord, rowid",new String[]{book})){
+   int index=0,next=0;while(c.moveToNext()){index++;if(!c.isNull(0))next=index;}return next;
+  }
+ }
+ int missingBeforeDownloadIndex(String book,int next){
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*) FROM (SELECT translated FROM chapters WHERE book=? ORDER BY ord, rowid LIMIT ?) WHERE translated IS NULL",new String[]{book,String.valueOf(next)})){c.moveToFirst();return c.getInt(0);}
+ }
  boolean hasBatch(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT 1 FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst();}}
  int batchCount(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT chapter_count FROM batches WHERE book=?",new String[]{book})){return c.moveToFirst()?Math.max(1,c.getInt(0)):Math.min(100,chapterCount(book));}}
  void validateBatchRange(String book,int start,int count){
