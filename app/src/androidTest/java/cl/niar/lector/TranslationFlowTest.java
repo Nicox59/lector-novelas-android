@@ -26,6 +26,20 @@ public class TranslationFlowTest extends AndroidTestCase {
    catch(GeminiEnglish.GenerationException expected){assertTrue(expected.reason.equals("RECITATION")||expected.reason.equals("SAFETY"));assertTrue(expected.getMessage().contains(expected.reason));}
   }
  }
+ public void testBlockedGeminiUsesWholeChapterLocally() throws Exception {
+  String original="第一段\n第二段";final String[] received={null};
+  NovelTranslator.Result result=NovelTranslator.translateWithFallback(original,"model",()->{throw new GeminiEnglish.GenerationException("PROHIBITED_CONTENT");},()->{received[0]=original;return "First paragraph\nSecond paragraph";});
+  assertEquals(original,received[0]);assertEquals("mlkit",result.engine);assertEquals("model",result.fallbackModel);assertEquals("PROHIBITED_CONTENT",result.fallbackReason);assertEquals("First paragraph\nSecond paragraph",result.text);
+  try{NovelTranslator.translateWithFallback(original,"model",()->{throw new GeminiEnglish.GenerationException("PROHIBITED_CONTENT");},()->{throw new Exception("offline model failed");});fail("Fallback failure must propagate");}catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("local"));}
+  final boolean[] used={false};try{NovelTranslator.translateWithFallback(original,"model",()->{throw GeminiEnglish.cloudError(429,new JSONObject());},()->{used[0]=true;return "unexpected";});fail("429 must retain retry behavior");}catch(GeminiEnglish.CloudException expected){assertFalse(used[0]);}
+ }
+ public void testBlockedGeminiFallsBackToRealMlKit() throws Exception {
+  String source="你好，世界。";
+  try(English local=new English()){
+   NovelTranslator.Result result=NovelTranslator.translateWithFallback(source,"model",()->{throw new GeminiEnglish.GenerationException("PROHIBITED_CONTENT");},()->local.text(source));
+   assertEquals("mlkit",result.engine);assertEquals("PROHIBITED_CONTENT",result.fallbackReason);assertFalse(result.text.isBlank());assertFalse(source.equals(result.text));
+  }
+ }
  public void testRateLimitsSeparateDailyQuotaAndTransientErrors() throws Exception {
   JSONObject daily=new JSONObject("{\"error\":{\"message\":\"secret must not appear\",\"details\":[{\"violations\":[{\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\"}]}]}}");
   GeminiEnglish.CloudException error=GeminiEnglish.cloudError(429,daily);assertFalse(error.retryable);assertTrue(error.getMessage().contains("diaria"));assertFalse(error.getMessage().contains("secret"));

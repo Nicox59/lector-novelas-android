@@ -20,6 +20,7 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
  Store store; FrameLayout shell,drawerOverlay; TextView menuButton; LinearLayout root,content; ScrollView scroll; TextView batchStatus; String book="",chapter="",screen="",selectedGroup="Todos",filter=""; boolean english=true;int ink=0xff203b37,muted=0xff71807a,paper=0xfff5f3ed,accent=0xff316c5c;
+ String samsungChapter="";ArrayList<String> samsungParts=new ArrayList<>(),samsungResults=new ArrayList<>();
  ExecutorService io=Executors.newSingleThreadExecutor(),titleIo=Executors.newSingleThreadExecutor();
  Set<String> translatingTitles=Collections.synchronizedSet(new HashSet<>()),translatingBooks=Collections.synchronizedSet(new HashSet<>());
  Map<String,TextView> titleRows=new HashMap<>(),bookTitleViews=new HashMap<>(),bookOriginalViews=new HashMap<>();Map<String,TextView> dashboardStatuses=new HashMap<>(); Map<String,ProgressBar> dashboardBars=new HashMap<>(); TextView dashboardTotals; Handler handler=new Handler(Looper.getMainLooper());
@@ -77,7 +78,7 @@ public class MainActivity extends Activity {
  void chooseGroups(String id){ArrayList<String> names=new ArrayList<>();Set<String> chosen=new HashSet<>();try(Cursor c=store.getReadableDatabase().rawQuery("SELECT name FROM collections ORDER BY name",null)){while(c.moveToNext())names.add(c.getString(0));}if(names.isEmpty()){createGroup();return;}try(Cursor c=store.getReadableDatabase().rawQuery("SELECT name FROM book_groups WHERE book=?",new String[]{id})){while(c.moveToNext())chosen.add(c.getString(0));}boolean[] checked=new boolean[names.size()];for(int i=0;i<checked.length;i++)checked[i]=chosen.contains(names.get(i));new AlertDialog.Builder(this).setTitle("Grupos del libro").setMultiChoiceItems(names.toArray(new String[0]),checked,(d,which,on)->checked[which]=on).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(d,w)->{android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();try{db.delete("book_groups","book=?",new String[]{id});for(int i=0;i<names.size();i++)if(checked[i]){ContentValues v=new ContentValues();v.put("book",id);v.put("name",names.get(i));db.insert("book_groups",null,v);}db.setTransactionSuccessful();}finally{db.endTransaction();}if(screen.equals("library"))library();else book();}).show();}
  void addLink(){EditText e=new EditText(this);e.setHint("https://xszj.org/b/…");e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);new AlertDialog.Builder(this).setTitle("Añadir por enlace").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Añadir",(d,w)->importBook(e.getText().toString())).show();}
  void importBook(String url){try{String id=Store.bookId(url);busy("Añadiendo libro…",()->{store.sync(id);return "Libro añadido";},()->{book=id;book();chooseOfflineRange(id,false);});}catch(Exception e){message(e.getMessage());}}
- String batchDescription(String id){int[] counts=store.batchProgress(id);String status="Listo para preparar",error="",target="";try(Cursor c=store.getReadableDatabase().rawQuery("SELECT status,error,target FROM batches WHERE book=?",new String[]{id})){if(c.moveToFirst()){status=c.getString(0);error=c.getString(1);target=c.getString(2);}}String issues=store.batchIssues(id);int start=store.batchStart(id);return (target==null||target.isEmpty()?"INGLÉS GUARDADO":NovelTranslator.label(target))+"  ·  "+counts[1]+" / "+counts[0]+(counts[0]>0?" \u00b7 cap\u00edtulos "+(start+1)+"\u2013"+(start+counts[0]):"")+"\n"+status+(error==null||error.isBlank()?"":"\n"+error)+(issues.isEmpty()?"":"\nPendientes de mejora: "+issues.split("\n").length+". Conservan su traducción anterior.\n"+issues);}
+ String batchDescription(String id){int[] counts=store.batchProgress(id);String status="Listo para preparar",error="",target="";try(Cursor c=store.getReadableDatabase().rawQuery("SELECT status,error,target FROM batches WHERE book=?",new String[]{id})){if(c.moveToFirst()){status=c.getString(0);error=c.getString(1);target=c.getString(2);}}String issues=store.batchIssues(id);int start=store.batchStart(id);return (target==null||target.isEmpty()?"INGLÉS GUARDADO":NovelTranslator.label(target))+"  ·  "+counts[1]+" / "+counts[0]+(counts[0]>0?" \u00b7 cap\u00edtulos "+(start+1)+"\u2013"+(start+counts[0]):"")+"\n"+status+(error==null||error.isBlank()?"":"\n"+error)+(issues.isEmpty()?"":"\nPendientes de mejora: "+issues.split("\n").length+". Revisa el detalle.\n"+issues);}
  void improveOffline(String id){chooseOfflineRange(id,true);}
  void chooseOfflineRange(String id,boolean improve){
   int total=store.chapterCount(id);if(total==0){message("Actualiza el catálogo antes de preparar capítulos.");return;}
@@ -112,6 +113,7 @@ public class MainActivity extends Activity {
   base(title,tr==null?"Lectura · sin traducción guardada":"Lectura · "+store.translationLabel(chapter));
   actions("← Capítulos",()->{saveProgress();book();},english?"Ver chino":"Ver inglés",()->{saveProgress();english=!english;reader(true);});
   addButton(tr==null?"Traducir al inglés":"Traducir de nuevo · "+NovelTranslator.label(NovelTranslator.preferred(this)),this::translateChapter);
+  addButton("Traducir con Samsung · manual",this::translateWithSamsung);
   if(tr!=null)addButton("Versiones anteriores",this::translationVersions);
   TextView body=text(english&&tr!=null?tr:source,20,ink);body.setTypeface(Typeface.SERIF);body.setLineSpacing(dp(8),1.15f);body.setTextIsSelectable(true);body.setPadding(0,dp(20),0,dp(35));content.addView(body);
   addButton("Siguiente capítulo →",()->{try(Cursor c=store.getReadableDatabase().rawQuery("SELECT url FROM chapters WHERE book=? AND ord>(SELECT ord FROM chapters WHERE url=?) ORDER BY ord LIMIT 1",new String[]{book,chapter})){if(c.moveToFirst())open(c.getString(0));else message("Último capítulo disponible");}});
@@ -120,11 +122,33 @@ public class MainActivity extends Activity {
  void translateChapter(){
   saveProgress();String selected=chapter,selectedBook=book;
   busy("Traduciendo capítulo…",()->{
-   String source,title;try(Cursor c=store.getReadableDatabase().rawQuery("SELECT original,title FROM chapters WHERE url=?",new String[]{selected})){if(!c.moveToFirst())throw new Exception("Capítulo no encontrado");source=c.getString(0);title=c.getString(1);}
+   String source,title,previous;try(Cursor c=store.getReadableDatabase().rawQuery("SELECT original,title,translated FROM chapters WHERE url=?",new String[]{selected})){if(!c.moveToFirst())throw new Exception("Capítulo no encontrado");source=c.getString(0);title=c.getString(1);previous=c.getString(2);}
    if(source==null)source=store.download(selected);
    if(source.startsWith(title))source=title+"\n\n"+source.substring(title.length()).stripLeading();
-   try(NovelTranslator translator=new NovelTranslator(this,store.bookTitle(selectedBook),store.glossary(selectedBook))){NovelTranslator.Result result=translator.text(source);store.saveTranslation(selected,result,null);return "Guardado · "+NovelTranslator.label(result.engine);}
+   try(NovelTranslator translator=new NovelTranslator(this,store.bookTitle(selectedBook),store.glossary(selectedBook))){NovelTranslator.Result result=translator.text(source);if(!result.fallbackReason.isEmpty()&&previous!=null)return "Gemini: "+result.fallbackReason+". Se conserva la traducción anterior.";store.saveTranslation(selected,result,null);return (result.fallbackReason.isEmpty()?"Guardado · ":"Gemini: "+result.fallbackReason+" · Guardado con ")+NovelTranslator.label(result.engine);}
   },()->{english=true;reader(true);});
+ }
+ void translateWithSamsung(){
+  String source;try(Cursor c=store.getReadableDatabase().rawQuery("SELECT original FROM chapters WHERE url=?",new String[]{chapter})){if(!c.moveToFirst()||c.isNull(0)){message("Primero abre el capítulo con conexión para descargar su texto.");return;}source=c.getString(0);}
+  ArrayList<String> parts=new ArrayList<>(GeminiEnglish.blocks(source,1800));if(parts.isEmpty()){message("El capítulo no tiene texto para traducir.");return;}
+  new AlertDialog.Builder(this).setTitle("Traducir con Samsung").setMessage("Samsung abrirá "+parts.size()+" parte(s). En cada una, espera la traducción y pulsa Sustituir para continuar. Antes de guardar podrás revisar el resultado. Esta opción requiere interacción y no procesa lotes automáticamente.").setNegativeButton("Cancelar",null).setPositiveButton("Comenzar",(d,w)->{saveProgress();samsungChapter=chapter;samsungParts=parts;samsungResults.clear();launchSamsungPart();}).show();
+ }
+ void launchSamsungPart(){
+  if(samsungResults.size()>=samsungParts.size())return;
+  Intent intent=new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").setClassName("com.samsung.android.app.interpreter","com.samsung.android.app.interpreter.translation.view.TranslationActivity");
+  intent.putExtra(Intent.EXTRA_PROCESS_TEXT,samsungParts.get(samsungResults.size()));intent.putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY,false);
+  intent.putExtra("source_language_code","zh-CN");intent.putExtra("target_language_code","en");intent.putExtra("needsTranslatedTextResult",true);
+  try{Toast.makeText(this,"Samsung: parte "+(samsungResults.size()+1)+" de "+samsungParts.size(),Toast.LENGTH_SHORT).show();startActivityForResult(intent,432);}catch(android.content.ActivityNotFoundException|SecurityException error){samsungParts.clear();samsungResults.clear();message("No se pudo abrir el traductor de Samsung en este dispositivo.");}
+ }
+ void samsungResult(int result,Intent data){
+  if(samsungParts.isEmpty()||samsungChapter.isEmpty())return;
+  CharSequence response=data==null?null:data.getCharSequenceExtra("translatedText");
+  if(result!=RESULT_OK||response==null||response.toString().isBlank()){samsungParts.clear();samsungResults.clear();message("Traducción cancelada o sin resultado. No se guardaron cambios.");return;}
+  samsungResults.add(response.toString().trim());
+  if(samsungResults.size()<samsungParts.size()){launchSamsungPart();return;}
+  String translated=String.join("\n\n",samsungResults),selected=samsungChapter;samsungParts.clear();samsungResults.clear();
+  ScrollView preview=new ScrollView(this);TextView text=text(translated,16,ink);text.setPadding(dp(20),dp(10),dp(20),dp(10));text.setTextIsSelectable(true);preview.addView(text);LinearLayout previewFrame=new LinearLayout(this);previewFrame.setOrientation(LinearLayout.VERTICAL);previewFrame.addView(preview,new LinearLayout.LayoutParams(-1,Math.min(dp(300),getResources().getDisplayMetrics().heightPixels/3)));
+  new AlertDialog.Builder(this).setTitle("Revisar traducción de Samsung").setMessage("Comprueba que el texto esté completo antes de guardarlo. La versión anterior se conservará en el historial.").setView(previewFrame).setNegativeButton("Descartar",null).setPositiveButton("Guardar",(d,w)->{try{store.saveTranslation(selected,new NovelTranslator.Result(translated,"galaxy","samsung-interactive"),null);if(selected.equals(chapter)){english=true;reader(true);}Toast.makeText(this,"Traducción de Samsung guardada",Toast.LENGTH_SHORT).show();}catch(Exception error){message("No se pudo guardar: "+error.getMessage());}}).show();
  }
  void editGlossary(String selected){
   EditText input=new EditText(this);input.setMinLines(5);String glossary=store.glossary(selected);
@@ -169,7 +193,7 @@ public class MainActivity extends Activity {
    titleIo.execute(()->{try(English en=new English()){for(String[] entry:found){String translation=en.text(entry[1]);runOnUiThread(()->{if(!isFinishing()&&"source".equals(screen)&&labels.get(entry[0])!=null)labels.get(entry[0]).setText(translation);});}}catch(Exception error){runOnUiThread(()->{for(String[] entry:found){TextView label=labels.get(entry[0]);if(label!=null&&label.getText().toString().equals("Traduciendo…"))label.setText(entry[1]);}if(!isFinishing()&&"source".equals(screen))guidance.setText("No se pudieron traducir todos los títulos. Revisa la conexión y vuelve a buscar.");});}});
   }catch(Exception e){if(requested)message("No se pudieron leer los resultados de la fuente.");}});
  }
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==431&&result==RESULT_OK&&data!=null){String url=data.getStringExtra("url");if(url!=null)importBook(url);}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==432){samsungResult(result,data);return;}if(request==431&&result==RESULT_OK&&data!=null){String url=data.getStringExtra("url");if(url!=null)importBook(url);}}
  protected void onPause(){saveProgress();super.onPause();}
  protected void onResume(){super.onResume();if(store!=null&&"reader".equals(screen)){saveProgress();reader(true);}}
  protected void onDestroy(){handler.removeCallbacks(ticker);super.onDestroy();}

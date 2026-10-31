@@ -67,7 +67,9 @@ public class OfflineWorker extends Worker {
      try(NovelTranslator english=new NovelTranslator(getApplicationContext(),store.bookTitle(book),store.glossary(book),target,model)){
       String input=original.startsWith(title)?title+"\n\n"+original.substring(title.length()).stripLeading():original;
       NovelTranslator.Result result=english.text(input);
-      if(!current(store,book,token)||isStopped())return Result.success();store.saveTranslation(url,result,null);
+      if(!current(store,book,token)||isStopped())return Result.success();
+      if(result.fallbackReason.isEmpty()||translated==null)store.saveTranslation(url,result,null);
+      if(!result.fallbackReason.isEmpty())store.recordTranslationFailure(url,"gemini",result.fallbackModel,"Gemini: "+result.fallbackReason+(translated==null?". Se usó traducción local.":". Se conserva la traducción anterior."));
      }
     }
     finishOrContinue(store,book,token);return Result.success();

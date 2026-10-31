@@ -6,8 +6,9 @@ import android.os.Build;
 
 final class NovelTranslator implements AutoCloseable {
  static final class Result {
-  final String text,engine,model;
-  Result(String text,String engine,String model){this.text=text;this.engine=engine;this.model=model;}
+  final String text,engine,model,fallbackReason,fallbackModel;
+  Result(String text,String engine,String model){this(text,engine,model,"","");}
+  Result(String text,String engine,String model,String reason,String fallbackModel){this.text=text;this.engine=engine;this.model=model;this.fallbackReason=reason;this.fallbackModel=fallbackModel;}
  }
  private final Context context;
  private final String book,glossary,forced,forcedModel;
@@ -23,7 +24,7 @@ final class NovelTranslator implements AutoCloseable {
  Result text(String source) throws Exception {
   TranslationPrefs prefs=new TranslationPrefs(context);String engine=!selectedEngine.isEmpty()?selectedEngine:forced.isEmpty()?preferred(context):forced;
   if("gemini".equals(engine)){
-   if(online(context)){String model=!selectedModel.isEmpty()?selectedModel:forcedModel.isEmpty()?prefs.model():forcedModel;String result=new GeminiEnglish(prefs.apiKey(),model,book,glossary).text(source);return remember(new Result(result,"gemini",model));}
+   if(online(context)){String model=!selectedModel.isEmpty()?selectedModel:forcedModel.isEmpty()?prefs.model():forcedModel;return remember(translateWithFallback(source,model,()->new GeminiEnglish(prefs.apiKey(),model,book,glossary).text(source),()->localText(source)));}
    if(!selectedEngine.isEmpty()||!forced.isEmpty()||!"auto".equals(prefs.mode()))throw new java.io.IOException("Sin internet. La traducción anterior se conserva; retoma cuando vuelva la conexión.");
    engine="local";
   }
@@ -38,6 +39,16 @@ final class NovelTranslator implements AutoCloseable {
   }
   if(local==null)local=new English();return remember(new Result(local.text(source),"mlkit","zh-en"));
  }
+ interface TranslationAttempt {String run() throws Exception;}
+ static Result translateWithFallback(String source,String model,TranslationAttempt cloud,TranslationAttempt fallback) throws Exception {
+  try{return new Result(cloud.run(),"gemini",model);}
+  catch(GeminiEnglish.GenerationException blocked){
+   try{return new Result(fallback.run(),"mlkit","zh-en",GeminiEnglish.safeCode(blocked.reason),model);}
+   catch(InterruptedException interrupted){throw interrupted;}
+   catch(Exception failure){throw new java.io.IOException("Gemini no pudo traducir ("+GeminiEnglish.safeCode(blocked.reason)+") y falló el traductor local. Se conserva el contenido anterior.",failure);}
+  }
+ }
+ private String localText(String source) throws Exception {if(local==null)local=new English();return local.text(source);}
  private Result remember(Result result){selectedEngine=result.engine;selectedModel=result.model;return result;}
  // Translate only the heading with the local translator, without generative book context.
  String title(String source) throws Exception {if(local==null)local=new English();return TranslationTitles.require(source,local.text(source));}

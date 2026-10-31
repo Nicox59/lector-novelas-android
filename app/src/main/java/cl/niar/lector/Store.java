@@ -43,7 +43,7 @@ public class Store extends SQLiteOpenHelper {
  void recordTranslationFailure(String url,String engine,String model,String error){ContentValues values=new ContentValues();values.put("url",url);values.put("engine",engine);values.put("model",model);values.put("error",error);values.put("updated_at",System.currentTimeMillis());getWritableDatabase().insertWithOnConflict("translation_failures",null,values,SQLiteDatabase.CONFLICT_REPLACE);}
  String batchIssues(String book){
   ArrayList<String> issues=new ArrayList<>();
-  int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT c.ord,f.error FROM (SELECT url,ord FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?) c JOIN translation_failures f ON f.url=c.url JOIN batches b ON b.book=? AND b.target=f.engine AND b.target_model=f.model ORDER BY c.ord",new String[]{book,String.valueOf(batchCount(book)),String.valueOf(start),book})){while(c.moveToNext())issues.add("Cap. "+(c.getInt(0)+1)+": "+c.getString(1));}
+  int start=batchStart(book);try(Cursor c=getReadableDatabase().rawQuery("SELECT c.ord,f.error FROM (SELECT url,ord FROM chapters WHERE book=? ORDER BY ord LIMIT ? OFFSET ?) c JOIN translation_failures f ON f.url=c.url JOIN batches b ON b.book=? AND (b.target='' OR (b.target=f.engine AND b.target_model=f.model)) ORDER BY c.ord",new String[]{book,String.valueOf(batchCount(book)),String.valueOf(start),book})){while(c.moveToNext())issues.add("Cap. "+(c.getInt(0)+1)+": "+c.getString(1));}
   return String.join("\n",issues);
  }
  int[] batchProgress(String book){
