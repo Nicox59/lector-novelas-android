@@ -52,7 +52,7 @@ public class OfflineWorker extends Worker {
   String book=getInputData().getString("book"),url=getInputData().getString("url"),token=getInputData().getString("token"),target=getInputData().getString("target"),model=getInputData().getString("model");
   if(target==null)target="";if(model==null)model="";
   try(Store store=new Store(getApplicationContext())){
-   if(!current(store,book,token))return Result.success();
+   if(!store.currentBatch(book,token))return Result.success();
    status(store,book,token,"Descargando y traduciendo","");
    try{
     String original,translated,title,titleEn,engine,oldModel;
@@ -60,24 +60,32 @@ public class OfflineWorker extends Worker {
      if(!c.moveToFirst())throw new Exception("Capítulo no encontrado");
      original=c.getString(0);translated=c.getString(1);title=c.getString(2);titleEn=c.getString(3);engine=c.getString(4);oldModel=c.getString(5);
     }
-    if(original==null){original=store.download(url);Thread.sleep(700);}
-    if(!current(store,book,token)||isStopped())return Result.success();
+    if(original==null){
+     String fetched=store.downloadText(url);
+     if(isStopped()||!store.writeForBatch(book,token,()->store.save(url,fetched)))return Result.success();
+     original=fetched;
+     Thread.sleep(700);
+    }
+    if(!store.currentBatch(book,token)||isStopped())return Result.success();
     boolean upgrade=!target.isEmpty()&&(!target.equals(engine)||!model.equals(oldModel));
     if(translated==null||upgrade){
      try(NovelTranslator english=new NovelTranslator(getApplicationContext(),store.bookTitle(book),store.glossary(book),target,model)){
       String input=original.startsWith(title)?title+"\n\n"+original.substring(title.length()).stripLeading():original;
       NovelTranslator.Result result=english.text(input);
-      if(!current(store,book,token)||isStopped())return Result.success();
-      if(result.fallbackReason.isEmpty()||translated==null)store.saveTranslation(url,result,null);
-      if(!result.fallbackReason.isEmpty())store.recordTranslationFailure(url,"gemini",result.fallbackModel,"Gemini: "+result.fallbackReason+(translated==null?". Se usó traducción local.":". Se conserva la traducción anterior."));
+      if(isStopped()||!store.writeForBatch(book,token,()->{
+       if(result.fallbackReason.isEmpty()||translated==null)store.saveTranslation(url,result,null);
+       if(!result.fallbackReason.isEmpty())store.recordTranslationFailure(url,"gemini",result.fallbackModel,"Gemini: "+result.fallbackReason+(translated==null?". Se usó traducción local.":". Se conserva la traducción anterior."));
+      }))return Result.success();
      }
     }
     finishOrContinue(store,book,token);return Result.success();
    }catch(Exception error){
-    if(isStopped()||!current(store,book,token))return Result.success();
+    if(isStopped()||!store.currentBatch(book,token))return Result.success();
     // A content-specific refusal must not fail the dependent jobs for other chapters.
     if(error instanceof GeminiEnglish.GenerationException){
-     store.recordTranslationFailure(url,"gemini",model.isEmpty()?new TranslationPrefs(getApplicationContext()).model():model,"Gemini: "+GeminiEnglish.safeCode(((GeminiEnglish.GenerationException)error).reason)+". Se conserva la versión anterior.");
+     String failedModel=model.isEmpty()?new TranslationPrefs(getApplicationContext()).model():model;
+     String reason=GeminiEnglish.safeCode(((GeminiEnglish.GenerationException)error).reason);
+     if(!store.writeForBatch(book,token,()->store.recordTranslationFailure(url,"gemini",failedModel,"Gemini: "+reason+". Se conserva la versión anterior.")))return Result.success();
      finishOrContinue(store,book,token);return Result.success();
     }
     String message=error.getMessage()==null?"Error de conexión o traducción":error.getMessage();
@@ -95,6 +103,5 @@ public class OfflineWorker extends Worker {
   else if(getInputData().getBoolean("last",false))status(store,book,token,"Finalizado con pendientes","");
   else status(store,book,token,"Traduciendo; los pendientes conservan la versión anterior","");
  }
- boolean current(Store s,String b,String t){try(Cursor c=s.getReadableDatabase().rawQuery("SELECT token,status FROM batches WHERE book=?",new String[]{b})){return c.moveToFirst()&&t.equals(c.getString(0))&& !"Pausado".equals(c.getString(1));}}
  void status(Store s,String b,String t,String status,String error){ContentValues v=new ContentValues();v.put("status",status);v.put("error",error);s.getWritableDatabase().update("batches",v,"book=? AND token=?",new String[]{b,t});}
 }

@@ -6,7 +6,6 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.*;
 import org.jsoup.nodes.Document;
-import java.util.LinkedHashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,16 +39,14 @@ public class BookDetailsActivity extends Activity {
    Document doc=store.fetch(url);BookDetails details=BookDetails.parse(doc);
    if(details.title.isBlank())throw new IllegalStateException("La fuente no mostró la ficha; podría requerir verificación.");
    post(()->{if(heading.getText().toString().isBlank())heading.setText(details.title);original.setText(details.title);author.setText(present(details.author));status.setText(BookDetails.statusLabel(details.status,details.latest));updated.setText(present(details.updated));latest.setText(present(details.latest));sourceDescription.setText(present(details.description));description.setText(details.description.isBlank()?"No indicada por la fuente":"Traduciendo descripción al inglés…");});
-   try{
-    LinkedHashSet<String> chapters=new LinkedHashSet<>();Document first=store.fetch(url+"/cs/1");LinkedHashSet<String> pages=BookDetails.catalogPages(first,number);boolean complete=true;int loaded=0;
-    for(String page:pages){if(Thread.currentThread().isInterrupted())return;if(loaded>=50){complete=false;break;}try{Document part=loaded==0?first:store.fetch(page);BookDetails.addChapterLinks(part,number,chapters);loaded++;}catch(Exception e){complete=false;break;}}
-    String result=chapters.isEmpty()?"No disponible":complete?chapters.size()+" capítulos":"Al menos "+chapters.size()+" · catálogo incompleto";post(()->count.setText(result));
-   }catch(Exception failure){post(()->count.setText("No disponible · no se pudo consultar el catálogo"));}
+   String chapterCount=BookDetails.countChapters(store,number,50);
+   post(()->count.setText(chapterCount));
    if(!details.description.isBlank()||!details.latest.isBlank())try(English english=new English()){
     if(!details.latest.isBlank()){String title=english.text(details.latest);post(()->latest.setText(title+"\n"+details.latest));}
     if(!details.description.isBlank()){String translated=english.text(details.description);post(()->description.setText(translated));}
    }catch(Exception failure){if(!details.description.isBlank())post(()->description.setText(details.description+"\n\nNo se pudo traducir la descripción; se muestra el original."));}
-  }catch(Exception failure){post(()->{String fallback="No disponible · revisa la conexión o la verificación de la fuente";author.setText(fallback);status.setText(fallback);count.setText(fallback);updated.setText(fallback);latest.setText(fallback);description.setText(fallback);});}
+  }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+  catch(Exception failure){post(()->{String fallback="No disponible · revisa la conexión o la verificación de la fuente";author.setText(fallback);status.setText(fallback);count.setText(fallback);updated.setText(fallback);latest.setText(fallback);description.setText(fallback);});}
  });}
  @Override protected void onDestroy(){io.shutdownNow();super.onDestroy();}
 }

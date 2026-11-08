@@ -3,7 +3,20 @@ import android.content.Context;
 import android.database.Cursor;
 import androidx.annotation.NonNull;
 import androidx.work.*;
+import java.util.ArrayList;
 public class SyncWorker extends Worker {
  public SyncWorker(@NonNull Context c,@NonNull WorkerParameters p){super(c,p);}
- @NonNull public Result doWork(){Store s=new Store(getApplicationContext());boolean failed=false;try(Cursor c=s.getReadableDatabase().rawQuery("SELECT id FROM books",null)){while(c.moveToNext()){try{s.sync(c.getString(0));}catch(Exception e){failed=true;}}}finally{s.close();}return failed?Result.retry():Result.success();}
+ @NonNull public Result doWork(){
+  boolean failed=false;
+  try(Store store=new Store(getApplicationContext())){
+   ArrayList<String> books=new ArrayList<>();
+   try(Cursor cursor=store.getReadableDatabase().rawQuery("SELECT id FROM books WHERE archived=0",null)){
+    while(cursor.moveToNext())books.add(cursor.getString(0));
+   }
+   for(String id:books){
+    try{store.refreshCatalog(id);}catch(Exception error){failed=true;}
+   }
+  }
+  return failed?Result.retry():Result.success();
+ }
 }

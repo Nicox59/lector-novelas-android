@@ -3,7 +3,8 @@ package cl.niar.lector;
 import android.test.AndroidTestCase;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 public class BookDetailsTest extends AndroidTestCase {
  public void testMetadataAndMissingFields(){
@@ -15,7 +16,25 @@ public class BookDetailsTest extends AndroidTestCase {
  public void testCatalogCountsUniqueChaptersAndRejectsOtherBooks(){
   String root="https://xszj.org/b/123/cs/1";
   Document first=Jsoup.parse("<select><option value='/b/123/cs/1'>1</option><option value='/b/123/cs/2'>2</option><option value='https://example.org/b/123/cs/3'>3</option></select><a rel='chapter' href='/b/123/c/1'>one</a><a rel='chapter' href='/b/123/c/1'>duplicate</a><a rel='chapter' href='/b/999/c/2'>other book</a>",root);
-  Document second=Jsoup.parse("<a rel='chapter' href='/b/123/c/2'>two</a><a rel='chapter' href='/b/123/c/1'>duplicate</a>","https://xszj.org/b/123/cs/2");
-  LinkedHashSet<String> pages=BookDetails.catalogPages(first,"123"),chapters=new LinkedHashSet<>();assertEquals(2,pages.size());BookDetails.addChapterLinks(first,"123",chapters);BookDetails.addChapterLinks(second,"123",chapters);assertEquals(2,chapters.size());
+  Document second=Jsoup.parse("<ul><li><a href='/b/123/c/2'>two</a></li><li><a href='/b/123/c/1'>duplicate</a></li><li><a href='https://example.org/b/123/c/3'>external</a></li></ul>","https://xszj.org/b/123/cs/2");
+  assertEquals(2,BookDetails.catalogPages(first,"123").size());
+  LinkedHashMap<String,String> chapters=new LinkedHashMap<>();
+  BookDetails.addChapterLinks(first,"123",chapters);
+  BookDetails.addChapterLinks(second,"123",chapters);
+  assertEquals(List.of("one","two"),List.copyOf(chapters.values()));
+ }
+ public void testMetadataFromCurrentSourceFormat(){
+  Document doc=Jsoup.parse("""
+   <meta property="og:novel:author" content="作者名">
+   <meta property="og:novel:status" content="连载">
+   <meta property="og:novel:update_time" content="2025-11-30 23:08">
+   <meta property="og:novel:latest_chapter_name" content="第3章 结束">
+   <h1>故事</h1>
+   """);
+  BookDetails details=BookDetails.parse(doc);
+  assertEquals("作者名",details.author);
+  assertEquals("连载",details.status);
+  assertEquals("2025-11-30 23:08",details.updated);
+  assertEquals("第3章 结束",details.latest);
  }
 }
