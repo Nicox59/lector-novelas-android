@@ -13,7 +13,6 @@ public class TranslationSettingsActivity extends Activity {
  private TranslationPrefs prefs;
  private EditText model;
  private RadioGroup modes;
- private final int[] choiceIds=new int[4];
  private TextView keyStatus,result;
  private ScrollView scroll;
  private final java.util.List<Button> testButtons=new java.util.ArrayList<>();
@@ -22,8 +21,9 @@ public class TranslationSettingsActivity extends Activity {
  private long testStarted;
  private String testEngine;
  private final Runnable tick=new Runnable(){public void run(){if(testing){result.setText("Probando "+NovelTranslator.label(testEngine)+" · "+((System.currentTimeMillis()-testStarted)/1000)+" s…\nEspera el resultado antes de iniciar otra prueba.");timer.postDelayed(this,1000);}}};
- private final String[] modeValues={"auto","gemini","galaxy","mlkit"};
- private final String[] modeLabels={"Automático: Gemini con internet, respaldo local sin conexión","Gemini: esperar si no hay conexión","Galaxy AI / sistema (experimental)","Google local (calidad básica)"};
+ private final String[] modeValues={"auto","gemini",SamsungPackTranslator.ID,"galaxy","mlkit"};
+ private final String[] modeLabels={"Automático: Gemini con internet, respaldo local sin conexión","Gemini: esperar si no hay conexión","Samsung local (requiere el paquete chino simplificado)","Galaxy AI / sistema (experimental)","Google local (calidad básica)"};
+ private final int[] choiceIds=new int[modeValues.length];
  private static final String SAMPLE="哈利打开灯，戴上放在他身后柜子上的眼镜。达力正在敲门。";
  @Override public void onCreate(Bundle state){
   super.onCreate(state);prefs=new TranslationPrefs(this);getWindow().setStatusBarColor(0xfff5f3ed);getWindow().setNavigationBarColor(0xfff5f3ed);getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -35,6 +35,7 @@ public class TranslationSettingsActivity extends Activity {
   button(page,"Guardar / cambiar clave de Gemini",this::keyDialog);
   button(page,"Guardar configuración",()->{try{saveSettings();Toast.makeText(this,"Configuración guardada",Toast.LENGTH_SHORT).show();}catch(Exception e){showError(e);}});
   testButtons.add(button(page,"Probar Gemini con un fragmento",()->test("gemini")));
+  testButtons.add(button(page,"Probar Samsung local",()->test(SamsungPackTranslator.ID)));
   testButtons.add(button(page,"Comprobar Galaxy AI",()->test("galaxy")));
   testButtons.add(button(page,"Preparar y probar respaldo local",()->test("mlkit")));
   result=title(page,"Gemini usa internet y la cuota de tu proyecto de Google. Si una respuesta falla o queda incompleta, se conserva la traducción anterior.\n\nEl respaldo automático intenta el servicio del sistema y después Google local. Este último necesita haber descargado su modelo previamente.",15);result.setTextIsSelectable(true);

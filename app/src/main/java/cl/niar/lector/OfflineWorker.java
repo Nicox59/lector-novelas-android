@@ -18,7 +18,8 @@ public class OfflineWorker extends Worker {
  static Operation startRange(Context context,Store store,String book,boolean improve,int start,int count){
   store.validateBatchRange(book,start,count);
   TranslationPrefs prefs=new TranslationPrefs(context);String target=improve?NovelTranslator.preferred(context):"",model="gemini".equals(target)?prefs.model():"galaxy".equals(target)?"android-system":"";
-  if(improve&&"mlkit".equals(target))throw new IllegalStateException("Configura Gemini o elige Galaxy AI en Traducción antes de mejorar el lote.");
+  if(SamsungPackTranslator.ID.equals(target))model=SamsungPackTranslator.MODEL;
+  if(improve&&"mlkit".equals(target))throw new IllegalStateException("Selecciona Samsung local, Gemini o Galaxy AI en Traducción antes de mejorar el lote.");
   return enqueue(context,store,book,target,model,start,count);
  }
  static void resume(Context context,Store store,String book){

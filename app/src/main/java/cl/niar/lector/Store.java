@@ -8,8 +8,8 @@ import org.jsoup.nodes.*;
 import java.util.*;
 
 public class Store extends SQLiteOpenHelper {
- public Store(Context c){super(c,"library.db",null,10);}
- public void onCreate(SQLiteDatabase d){createExtras(d);d.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,last TEXT DEFAULT '',scroll INTEGER DEFAULT 0,title_en TEXT,glossary TEXT DEFAULT '',archived INTEGER NOT NULL DEFAULT 0)"); d.execSQL("CREATE TABLE chapters(url TEXT PRIMARY KEY,book TEXT,title TEXT,ord INTEGER,original TEXT,translated TEXT,title_en TEXT,translation_engine TEXT,translation_model TEXT,translated_at INTEGER DEFAULT 0)");}
+ public Store(Context c){super(c,"library.db",null,11);}
+ public void onCreate(SQLiteDatabase d){createExtras(d);d.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,last TEXT DEFAULT '',scroll INTEGER DEFAULT 0,title_en TEXT,glossary TEXT DEFAULT '',archived INTEGER NOT NULL DEFAULT 0,source_id TEXT NOT NULL DEFAULT '')"); d.execSQL("CREATE TABLE chapters(url TEXT PRIMARY KEY,book TEXT,title TEXT,ord INTEGER,original TEXT,translated TEXT,title_en TEXT,translation_engine TEXT,translation_model TEXT,translated_at INTEGER DEFAULT 0,source_locked INTEGER NOT NULL DEFAULT 0)");}
  public void onUpgrade(SQLiteDatabase d,int a,int b){
   createExtras(d);
   if(a<2)d.execSQL("ALTER TABLE chapters ADD COLUMN title_en TEXT");
@@ -26,8 +26,9 @@ public class Store extends SQLiteOpenHelper {
    d.execSQL("UPDATE batches SET chapter_count=MAX(1,100-start_index)");
   }
   if(a<10&&b>=10)d.execSQL("ALTER TABLE books ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+  if(a<11&&b>=11){d.execSQL("ALTER TABLE books ADD COLUMN source_id TEXT NOT NULL DEFAULT ''");d.execSQL("ALTER TABLE chapters ADD COLUMN source_locked INTEGER NOT NULL DEFAULT 0");}
  }
- void createExtras(SQLiteDatabase d){d.execSQL("CREATE TABLE IF NOT EXISTS invalid_translation_titles(url TEXT PRIMARY KEY,title_en TEXT,restored_title TEXT,quarantined_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '',target TEXT DEFAULT '',target_model TEXT DEFAULT '',start_index INTEGER NOT NULL DEFAULT 0,chapter_count INTEGER NOT NULL DEFAULT 100)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,translated TEXT,title_en TEXT,engine TEXT,model TEXT,saved_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_failures(url TEXT PRIMARY KEY,engine TEXT,model TEXT,error TEXT,updated_at INTEGER)");}
+ void createExtras(SQLiteDatabase d){SourceChanges.createTables(d);d.execSQL("CREATE TABLE IF NOT EXISTS invalid_translation_titles(url TEXT PRIMARY KEY,title_en TEXT,restored_title TEXT,quarantined_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY)");d.execSQL("CREATE TABLE IF NOT EXISTS book_groups(book TEXT, name TEXT, PRIMARY KEY(book,name))");d.execSQL("CREATE TABLE IF NOT EXISTS history(url TEXT PRIMARY KEY,book TEXT,scroll INTEGER DEFAULT 0,fraction REAL DEFAULT 0,visited INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS batches(book TEXT PRIMARY KEY,token TEXT,status TEXT,error TEXT DEFAULT '',target TEXT DEFAULT '',target_model TEXT DEFAULT '',start_index INTEGER NOT NULL DEFAULT 0,chapter_count INTEGER NOT NULL DEFAULT 100)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_versions(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,translated TEXT,title_en TEXT,engine TEXT,model TEXT,saved_at INTEGER)");d.execSQL("CREATE TABLE IF NOT EXISTS translation_failures(url TEXT PRIMARY KEY,engine TEXT,model TEXT,error TEXT,updated_at INTEGER)");}
  static int repairInvalidTitles(SQLiteDatabase db){
   ArrayList<String[]> invalid=new ArrayList<>();
   try(Cursor c=db.rawQuery("SELECT url,title,title_en FROM chapters WHERE title_en IS NOT NULL",null)){while(c.moveToNext())if(!TranslationTitles.valid(c.getString(1),c.getString(2)))invalid.add(new String[]{c.getString(0),c.getString(1),c.getString(2)});}
@@ -46,6 +47,7 @@ public class Store extends SQLiteOpenHelper {
   db.beginTransaction();
   try{
    if(deleteDownloads){
+    SourceChanges.deleteBackups(db,id);
     for(String table:new String[]{"translation_versions","translation_failures","invalid_translation_titles"}){
      db.delete(table,"url IN (SELECT url FROM chapters WHERE book=?)",args);
     }
@@ -135,30 +137,53 @@ public class Store extends SQLiteOpenHelper {
    ContentValues values=new ContentValues();values.put("translated",result.text);if(titleEn!=null)values.put("title_en",titleEn);values.put("translation_engine",result.engine);values.put("translation_model",result.model);values.put("translated_at",System.currentTimeMillis());db.update("chapters",values,"url=?",new String[]{url});db.delete("translation_failures","url=? AND engine=? AND model=?",new String[]{url,result.engine,result.model});db.setTransactionSuccessful();
   }finally{db.endTransaction();}
  }
- public static String bookId(String u){java.util.regex.Matcher x=java.util.regex.Pattern.compile("^https://xszj\\.org/b/(\\d+)/?$").matcher(u.trim());if(x.matches())return "x"+x.group(1);java.util.regex.Matcher m=java.util.regex.Pattern.compile("^https://(?:www\\.)?69shuba\\.com/book/(\\d+)(?:/|\\.htm)?(?:\\?.*)?$").matcher(u.trim()); if(!m.matches()) throw new IllegalArgumentException("Usa un enlace de libro de 69shuba o xszj.org."); return m.group(1);}
- public int sync(String id) throws Exception {return sync(id,true);}
- int refreshCatalog(String id) throws Exception {return sync(id,false);}
- private int sync(String id,boolean allowAdd) throws Exception {
-  if(id.startsWith("x"))return syncX(id,allowAdd);
-  Document doc=Jsoup.connect("https://www.69shuba.com/book/"+id+"/").userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36").timeout(20000).get();
-  String title=doc.select(".catalog h1").text().replace("最新章节","").trim(); if(title.isEmpty()) title=doc.title().split("[-_,，]")[0];
-  ArrayList<Element> links=new ArrayList<>(doc.select(".catalog a[href*=/txt/"+id+"/], a[href*=/txt/"+id+"/]") );
-  if(links.isEmpty()) throw new Exception("No se encontró el catálogo. El sitio puede requerir verificación o haber cambiado.");
-  // The source can return ascending or descending order; chapter identifiers increase chronologically.
-  links.sort(Comparator.comparingLong(e -> chapterNumber(e.absUrl("href"))));
-  SQLiteDatabase d=getWritableDatabase(); d.beginTransaction(); int added=0;
-  try {if(!prepareBook(d,id,title,allowAdd))return 0; int n=0;
-   for(Element e:links){String url=e.absUrl("href"); if(!url.matches("https://www\\.69shuba\\.com/txt/"+id+"/\\d+/?")) continue; ContentValues v=new ContentValues();v.put("url",url);v.put("book",id);v.put("title",e.text());v.put("ord",n++); if(d.insertWithOnConflict("chapters",null,v,SQLiteDatabase.CONFLICT_IGNORE)!=-1) added++;} if(n==0)throw new Exception("No hay enlaces de capítulos válidos."); d.setTransactionSuccessful();
-  } finally {d.endTransaction();} return added;
+ public static String bookId(String u){
+  if(u==null)throw new IllegalArgumentException("Pega un enlace de libro de xszj.org, piaotia.com o 69shuba.");
+  String free=NovelSources.freeBookId(u);if(free!=null)return free;
+  java.util.regex.Matcher x=java.util.regex.Pattern.compile("^https://xszj\\.org/b/(\\d+)/?$").matcher(u.trim());if(x.matches())return "x"+x.group(1);
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("^https://(?:www\\.)?69shuba\\.com/book/(\\d+)(?:/|\\.htm)?(?:\\?.*)?$").matcher(u.trim());
+  if(!m.matches())throw new IllegalArgumentException("Usa un enlace de libro de xszj.org, piaotia.com o 69shuba.");return m.group(1);
+ }
+ String sourceId(String book){try(Cursor c=getReadableDatabase().rawQuery("SELECT source_id FROM books WHERE id=?",new String[]{book})){return c.moveToFirst()&&!c.getString(0).isBlank()?c.getString(0):book;}}
+ String sourceLabel(String book){return NovelSources.label(sourceId(book));}
+ public int sync(String id)throws Exception{return sync(id,true);}
+ int refreshCatalog(String id)throws Exception{return sync(id,false);}
+ NovelSources.Catalog loadCatalog(String source)throws Exception{
+  String base=NovelSources.bookUrl(source);
+  if(NovelSources.freeSource(source))return FreeSources.catalog(this,source);
+  Document doc=fetch(base);BookDetails details=BookDetails.parse(doc);
+  LinkedHashMap<String,String> links=new LinkedHashMap<>();
+  if(source.startsWith("x")){
+   if(details.title.isBlank())throw new Exception("No se pudo leer la ficha en xszj.org.");
+   String number=source.substring(1),firstUrl=base+"/cs/1";Document first=fetch(firstUrl);
+   Set<String> pages=BookDetails.catalogPages(first,number);if(pages.size()>50)throw new Exception("El catálogo tiene demasiadas páginas para verificarlo completo.");
+   for(String page:pages){LinkedHashMap<String,String> part=new LinkedHashMap<>();BookDetails.addChapterLinks(page.equals(firstUrl)?first:fetch(page),number,part);if(part.isEmpty())throw new Exception("No se pudo leer una página del catálogo de xszj.org.");part.forEach(links::putIfAbsent);}
+  }else{
+   String title=doc.select(".catalog h1").text().replace("最新章节","").trim();if(title.isEmpty())title=doc.title().split("[-_,，]")[0];
+   details=new BookDetails(title,details.author,details.status,details.updated,details.latest,details.description);
+   ArrayList<Element> elements=new ArrayList<>(doc.select("a[href*=/txt/"+source+"/]"));elements.sort(Comparator.comparingLong(e->chapterNumber(e.absUrl("href"))));
+   for(Element e:elements){String url=e.absUrl("href");if(url.matches("https://www\\.69shuba\\.com/txt/"+source+"/\\d+/?"))links.putIfAbsent(url,e.text());}
+  }
+  if(links.isEmpty())throw new Exception("No se encontró el catálogo. El sitio puede requerir verificación o haber cambiado.");
+  ArrayList<NovelSources.Chapter> chapters=new ArrayList<>();links.forEach((url,title)->chapters.add(new NovelSources.Chapter(url,title,false)));
+  return new NovelSources.Catalog(source,details,List.copyOf(chapters));
+ }
+ private int sync(String id,boolean allowAdd)throws Exception{
+  String provider=sourceId(id);NovelSources.Catalog catalog=loadCatalog(provider);SQLiteDatabase db=getWritableDatabase();db.beginTransaction();int added=0;
+  try{
+   if(!provider.equals(sourceId(id))||!prepareBook(db,id,catalog.details().title,allowAdd))return 0;
+   int order=0;
+   for(NovelSources.Chapter chapter:catalog.chapters()){
+    ContentValues values=new ContentValues();values.put("url",chapter.url());values.put("book",id);values.put("title",chapter.title());values.put("ord",order++);values.put("source_locked",chapter.locked()?1:0);
+    try(Cursor c=db.rawQuery("SELECT book FROM chapters WHERE url=?",new String[]{chapter.url()})){if(c.moveToFirst()&&!id.equals(c.getString(0)))throw new Exception("Este catálogo ya está asociado a otro libro de tu biblioteca.");}
+    if(db.insertWithOnConflict("chapters",null,values,SQLiteDatabase.CONFLICT_IGNORE)!=-1)added++;
+    else{ContentValues lock=new ContentValues();lock.put("source_locked",chapter.locked()?1:0);db.update("chapters",lock,"url=? AND book=?",new String[]{chapter.url(),id});}
+   }
+   db.setTransactionSuccessful();
+  }finally{db.endTransaction();}return added;
  }
  private boolean prepareBook(SQLiteDatabase db,String id,String title,boolean allowAdd){
-  if(!allowAdd)return activeBook(id);
-  ContentValues book=new ContentValues();
-  book.put("id",id);
-  book.put("title",title);
-  db.insertWithOnConflict("books",null,book,SQLiteDatabase.CONFLICT_IGNORE);
-  restoreBook(id);
-  return true;
+  if(!allowAdd)return activeBook(id);ContentValues book=new ContentValues();book.put("id",id);book.put("title",title);db.insertWithOnConflict("books",null,book,SQLiteDatabase.CONFLICT_IGNORE);restoreBook(id);return true;
  }
  static long chapterNumber(String u){java.util.regex.Matcher m=java.util.regex.Pattern.compile("/(\\d+)/?$").matcher(u);return m.find()?Long.parseLong(m.group(1)):0;}
  public String download(String url) throws Exception {
@@ -166,40 +191,21 @@ public class Store extends SQLiteOpenHelper {
   save(url,text);
   return text;
  }
- String downloadText(String url) throws Exception {if(url.matches("https://xszj\\.org/b/\\d+/c/\\d+"))return downloadX(url);if(!url.matches("https://www\\.69shuba\\.com/txt/\\d+/\\d+/?"))throw new Exception("Enlace no permitido"); Document d=fetch(url); Element body=d.selectFirst(".txtnav, #content, .content");if(body==null)throw new Exception("No se encontró el texto del capítulo."); body.select("script,style,ins,iframe,.bottom-ad,.txtinfo").remove();body.select("br").after("\n");body.select("p").before("\n\n");String t=body.wholeText().replace(' ',' ').trim();if(t.length()<100)throw new Exception("El capítulo está vacío o bloqueado.");return t;}
- Document fetch(String url)throws Exception{return Jsoup.connect(url).userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36").timeout(20000).get();}
- void save(String url,String t){ContentValues v=new ContentValues();v.put("original",t);getWritableDatabase().update("chapters",v,"url=?",new String[]{url});}
- int syncX(String id,boolean allowAdd)throws Exception{
-  String number=id.substring(1),base="https://xszj.org/b/"+number;
-  String title=BookDetails.parse(fetch(base)).title;
-  if(title.isBlank())throw new Exception("No se pudo leer la ficha en xszj.org.");
-  String firstUrl=base+"/cs/1";
-  Document first=fetch(firstUrl);
-  java.util.LinkedHashMap<String,String> chapters=new java.util.LinkedHashMap<>();
-  for(String page:BookDetails.catalogPages(first,number)){
-   Document part=page.equals(firstUrl)?first:fetch(page);
-   java.util.LinkedHashMap<String,String> pageChapters=new java.util.LinkedHashMap<>();
-   BookDetails.addChapterLinks(part,number,pageChapters);
-   if(pageChapters.isEmpty())throw new Exception("No se pudo leer una página del catálogo de xszj.org.");
-   pageChapters.forEach(chapters::putIfAbsent);
-  }
-  SQLiteDatabase db=getWritableDatabase();
-  db.beginTransaction();
-  int added=0;
-  try{
-   if(!prepareBook(db,id,title,allowAdd))return 0;
-   int order=0;
-   for(java.util.Map.Entry<String,String> chapter:chapters.entrySet()){
-    ContentValues values=new ContentValues();
-    values.put("url",chapter.getKey());
-    values.put("book",id);
-    values.put("title",chapter.getValue());
-    values.put("ord",order++);
-    if(db.insertWithOnConflict("chapters",null,values,SQLiteDatabase.CONFLICT_IGNORE)!=-1)added++;
-   }
-   db.setTransactionSuccessful();
-  }finally{db.endTransaction();}
-  return added;
+ String downloadText(String url) throws Exception {if(NovelSources.freeChapterIds(url)!=null)return FreeSources.download(this,url);if(url.matches("https://xszj\\.org/b/\\d+/c/\\d+"))return downloadX(url);if(!url.matches("https://www\\.69shuba\\.com/txt/\\d+/\\d+/?"))throw new Exception("Enlace no permitido"); Document d=fetch(url); Element body=d.selectFirst(".txtnav, #content, .content");if(body==null)throw new Exception("No se encontró el texto del capítulo."); body.select("script,style,ins,iframe,.bottom-ad,.txtinfo").remove();body.select("br").after("\n");body.select("p").before("\n\n");String t=body.wholeText().replace(' ',' ').trim();if(t.length()<100)throw new Exception("El capítulo está vacío o bloqueado.");return t;}
+ Document fetch(String url)throws Exception{
+  String agent="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36";
+  if(!NovelSources.piaotiaHost(java.net.URI.create(url).getHost()))return Jsoup.connect(url).userAgent(agent).timeout(20000).get();
+  // The search redirects to an HTTP book URL even though the same page supports HTTPS.
+  // Upgrade that declared URL before making a request; cleartext stays disabled app-wide.
+  for(int attempt=0;attempt<5;attempt++){
+   java.net.URI address=java.net.URI.create(url);if(!"https".equals(address.getScheme())||!NovelSources.piaotiaHost(address.getHost()))throw new Exception("Redirección de Piaotia no permitida.");
+   org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent(agent).timeout(20000).followRedirects(false).execute();
+   if(response.statusCode()<300||response.statusCode()>=400)return response.parse();
+   String location=response.header("Location");if(location==null)throw new Exception("La fuente devolvió una redirección vacía.");
+   java.net.URI next=address.resolve(location);if(!NovelSources.piaotiaHost(next.getHost())||next.getUserInfo()!=null||next.getPort()!=-1)throw new Exception("Redirección de Piaotia no permitida.");
+   url=("http".equals(next.getScheme())?"https"+next.toString().substring(4):next.toString());
+  }throw new Exception("Demasiadas redirecciones de la fuente.");
  }
+ void save(String url,String t){ContentValues v=new ContentValues();v.put("original",t);getWritableDatabase().update("chapters",v,"url=?",new String[]{url});}
  String downloadX(String url)throws Exception{StringBuilder result=new StringBuilder();String next=url;java.util.HashSet<String> seen=new java.util.HashSet<>();while(next!=null){if(!seen.add(next)||seen.size()>20)throw new Exception("Paginación inesperada; capítulo no guardado.");Document d=fetch(next);Element body=d.selectFirst("#booktxt");if(body==null)throw new Exception("No se encontró el texto de una página.");body.select("script,style,ins,iframe").remove();body.select("br").after("\n");body.select("p").before("\n\n");String t=body.wholeText().replace(' ',' ').trim();if(t.length()<100)throw new Exception("Página vacía; capítulo no guardado.");result.append(t).append("\n\n");next=null;for(Element a:d.select("a[href]")){if(a.text().contains("下一页")){String u=a.absUrl("href");if(u.matches(java.util.regex.Pattern.quote(url)+"\\?page=\\d+")){next=u;break;}}}}return result.toString().trim();}
 }

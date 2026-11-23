@@ -11,6 +11,7 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 - Historial por capítulo con posición, porcentaje y fecha.
 - Cola para descargar y traducir una cantidad elegida de capítulos, con capítulo inicial, pausa y reanudación.
 - Traducción de capítulos con Gemini, contexto y glosario por libro; Google ML Kit como respaldo local.
+- Traducción automática de capítulos con **Samsung local** en dispositivos y paquetes de idioma compatibles, seleccionable para lectura y lotes offline.
 - Traducción manual de capítulos con el traductor de Samsung en dispositivos compatibles: requiere confirmar cada parte y revisar antes de guardar. La integración automática del servicio del sistema sigue siendo experimental.
 - Mejora de un tramo elegido de capítulos conservando el chino, el progreso y las versiones anteriores.
 - Búsqueda en inglés o chino mediante el navegador integrado de la fuente; los resultados se presentan con títulos traducidos al inglés y el original en chino.
@@ -19,7 +20,7 @@ Aplicación personal para organizar novelas chinas, traducirlas al inglés y lee
 
 ## Instalar
 
-La última versión publicada es [0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Los cambios 0.4.4 se compilan desde este repositorio; todavía no se han publicado como release.
+La última versión publicada es [0.3.3](https://github.com/Nicox59/lector-novelas-android/releases/tag/v0.3.3). Los cambios 0.5.0 se compilan desde este repositorio; todavía no se han publicado como release.
 
 El modelo de traducción necesita una descarga inicial por internet. Los capítulos y traducciones guardados quedan disponibles localmente. El sistema Android puede demorar los trabajos en segundo plano.
 
@@ -64,7 +65,20 @@ Para una instalación de prueba separada, que no requiere reemplazar la app inst
 
 El APK queda en `app/build/outputs/apk/preview/app-preview.apk`, con paquete `cl.niar.lector.prueba` y nombre **Lector de novelas (prueba)**. No se distribuye la biblioteca del teléfono dentro del APK.
 
-Para actualizar esa app desde el PC de casa con el que se instaló, conserva su clave de firma de Android y ejecuta en el repositorio:
+### Actualizar desde otro PC conservando los datos
+
+La app instalada de prueba usa el paquete `cl.niar.lector.prueba`. Para actualizarla, compila **assemblePreview** y utiliza la misma clave de firma. El respaldo cifrado y autenticado está en `signing/reader.keystore.enc`; la contraseña de recuperación se entrega por separado y no está en GitHub. Los archivos `.sha256` contienen las huellas esperadas para verificar la restauración y el certificado.
+
+1. Clona este repositorio privado en el otro PC con tu cuenta de GitHub.
+2. Restaura la clave desde PowerShell. No requiere instalar módulos adicionales:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\Signing-Key.ps1 -Mode Restore
+```
+
+Introduce la contraseña del archivo de recuperación. La clave se escribe en `signing/reader.keystore`, que Git ignora. Una contraseña incorrecta o un respaldo alterado no escriben ninguna clave. Si ya existe otra clave en ese destino, el script se detiene sin reemplazarla.
+
+3. Configura JDK 17 y Android SDK 35 como se indica arriba. Para futuras actualizaciones:
 
 ```powershell
 git pull --ff-only
@@ -72,9 +86,19 @@ git pull --ff-only
 adb install --no-streaming -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
-La firma y el paquete deben coincidir con los de la app instalada para actualizarla conservando la biblioteca y la configuración. `git pull --ff-only` se detiene si hace falta integrar commits locales; Git también protege los cambios locales que la actualización sobrescribiría.
+La compilación comprueba que el certificado sea el mismo que el de la app actual. Usa primero `signing/reader.keystore`; en el PC original también puede usar la clave Android existente si su certificado coincide. Una clave diferente detiene la compilación con instrucciones para restaurar la correcta, evitando generar por accidente una actualización incompatible.
+
+`adb install -r` conserva la biblioteca y la configuración de la app existente. No desinstales la app para actualizarla. La biblioteca permanece en el teléfono; clonar GitHub no copia novelas ni claves de Gemini al otro PC. `git pull --ff-only` se detiene si hay divergencias o cambios locales que Git tendría que sobrescribir.
+
+El respaldo usa AES-256-CBC y HMAC-SHA256 con claves separadas derivadas mediante PBKDF2-SHA256 (600 000 iteraciones), sal aleatoria y verificación antes de descifrar. Guarda la contraseña de recuperación fuera de GitHub. Las contraseñas internas y el alias del keystore son los estándares de la firma debug original; la protección del respaldo es la contraseña de recuperación independiente.
 
 ## Fuentes y límites actuales
+
+En **Explorar**, el selector permite buscar en xszj.org o **Piaotia (piaotia.com)**. La fuente nueva tiene resultados nativos con título original/traducido, autor y descripción, ficha del libro y navegación entre páginas. 69shuba conserva la opción por enlace y el navegador de la fuente. No se integró WebNovel porque el acceso público no incluye todos sus capítulos.
+
+Cada libro muestra su fuente. Las descargas, traducciones sin conexión y actualizaciones del catálogo usan la fuente de ese libro, independientemente del selector de búsqueda. Piaotia entrega su catálogo en una página. El texto se extrae entre los controles de inicio y final del capítulo, comprobando la identidad del libro; si faltan esos límites o se detecta una página adicional, se rechaza la descarga incompleta. La búsqueda usa la codificación GBK declarada por el sitio.
+
+Desde la ficha de tu biblioteca o sus opciones, **Cambiar fuente…** permite pegar otra edición o buscarla en Piaotia. Antes de confirmar muestra las coincidencias del catálogo y permite indicar el capítulo para retomar. Solo se trasladan descargas, traducciones y lecturas con número y título original coincidentes; los datos restantes se conservan en un respaldo local. Los cambios se aplican en una transacción y detienen los lotes anteriores. **Respaldos de fuentes anteriores** permite recuperar una edición con su avance anterior y también respalda la edición que reemplaza. Eliminar definitivamente el libro elimina sus respaldos locales.
 
 La integración de 69shuba devolvió HTTP 403 en el entorno probado. xszj.org se admite como fuente alternativa explícita; las ediciones y la numeración pueden diferir. Los capítulos paginados de esa fuente se reúnen antes de guardarse.
 
@@ -84,9 +108,19 @@ La ficha usa la información publicada por xszj.org y cuenta los enlaces únicos
 
 La traducción es automática y su calidad varía, especialmente en nombres propios. La cola conserva cada capítulo terminado y puede retomarse tras un error. La consulta diaria actualiza el catálogo; no descarga automáticamente capítulos nuevos posteriores al lote solicitado ni envía avisos.
 
-El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se publican credenciales, rutas de SDK, bases de datos ni claves de firma locales.
+El proyecto y el APK no incluyen novelas ni la biblioteca del dispositivo. No se publican credenciales, rutas de SDK, bases de datos ni la clave de firma en claro. El repositorio privado conserva únicamente el respaldo cifrado de la firma y sus huellas; la contraseña de recuperación se mantiene fuera de GitHub.
 
 ## Verificación
+
+Validación 0.5.0 en Samsung:
+
+- Compilación de la app y del paquete de pruebas correctas; `lintPreview` sin errores.
+- Veinte pruebas de análisis de fuentes, respaldo/cambio/restauración, migración desde esquema 10, eliminación de libros, ficha y rangos offline correctas.
+- Prueba real de Piaotia correcta: búsqueda del título original, catálogo de 326 entradas, capítulos 11 y 316 completos y sincronización repetida sin duplicados, usando una biblioteca temporal.
+- Prueba de interfaz correcta: Explorar, selector de fuente, resultados, ficha, importación a una biblioteca temporal y trabajos de descarga con las URLs de Piaotia.
+- La reparación local solicitada conservó exactamente los originales, traducciones, motores y fechas de los diez primeros capítulos. El capítulo 11 correcto se descargó y se tradujo con Samsung local; el avance continuó en el capítulo 10 y quedó un respaldo restaurable de la edición anterior. Las filas de los demás libros se compararon con la copia previa y permanecieron iguales.
+- No se descargó ni se revisó el texto de todos los capítulos de la fuente; se verificó su catálogo y las muestras indicadas. La disponibilidad depende del sitio.
+
 
 Validación 0.4.4 en emulador Android:
 

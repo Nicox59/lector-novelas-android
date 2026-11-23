@@ -11,3 +11,5 @@ local.properties
 *.db-wal
 *.db-shm
 /artifacts/screenshots/busqueda.png
+
+/artifacts/local-backups/
